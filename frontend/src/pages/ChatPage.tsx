@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { chatApi } from '../services/api';
+import { chatApi, knowledgeApi } from '../services/api';
 import { ChatMessage, Citation } from '../types';
 import {
-  Send, FileText, Paperclip, CheckCircle2, ShieldAlert
+  Send, FileText, Paperclip, CheckCircle2, ShieldAlert, UploadCloud, Loader2
 } from 'lucide-react';
 
 // Formatted Markdown component that renders bold keywords and aligned bullet points
@@ -65,18 +65,120 @@ export const ChatPage: React.FC<{ initialQuery?: string }> = ({ initialQuery }) 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const samplePrompts = [
-    'Please list all complaints',
-    'List all successfully resolved cases',
-    'What are the currently assigned cases?',
-    'Show all pending complaints',
-    'Critical electricity incidents in Ward 11 that are still unresolved',
-    'Assigned cases for Rajesh Kumar',
-    'I want to lodge a grievance'
-  ];
+  const getSamplePrompts = () => {
+    switch (user?.role) {
+      case 'Employee':
+        return [
+          'What are the currently assigned cases?',
+          'Show tickets awaiting acceptance',
+          'Accept request SR000102',
+          'Assign SR000102 to Rajesh Kumar',
+          "Summarize today's operations",
+          'Show critical incidents',
+          'List all successfully resolved cases'
+        ];
+      case 'Administrator':
+        return [
+          'Ingest document',
+          'List all knowledge base documents',
+          'Show tickets awaiting acceptance',
+          'What are the currently assigned cases?',
+          'Manage users',
+          'View audit logs',
+          'Ingestion status'
+        ];
+      case 'Customer':
+      default:
+        return [
+          'Apply for a new connection',
+          'Name ownership transfer',
+          'Temporary disconnection',
+          'Track my request',
+          'Show all pending complaints',
+          'Please list all complaints',
+          'I want to lodge a grievance'
+        ];
+    }
+  };
+
+  const samplePrompts = getSamplePrompts();
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (user?.role !== 'Administrator') {
+      const deniedMsg: ChatMessage = {
+        id: `user_upl_${Date.now()}`,
+        sender: 'user',
+        text: `📎 Upload document: ${file.name}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+      const botDenied: ChatMessage = {
+        id: `bot_upl_${Date.now() + 1}`,
+        sender: 'assistant',
+        text: `🔒 **Document Ingestion Restricted by RBAC**\n\nUploading and ingesting SOP circulars into the Knowledge Vector Store is restricted to **System Administrators**.\n\nPlease switch to the Administrator persona (**Amit Kumar**) to ingest documents into the RAG vector store.`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        security_alert: true
+      };
+      setMessages((prev) => [...prev, deniedMsg, botDenied]);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    setUploading(true);
+    const userMsg: ChatMessage = {
+      id: `user_upl_${Date.now()}`,
+      sender: 'user',
+      text: `📎 Uploading & ingesting document into vector store: **${file.name}** (${(file.size / 1024).toFixed(1)} KB)`,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+    setMessages((prev) => [...prev, userMsg]);
+
+    try {
+      const res = await knowledgeApi.uploadDocument(file, {
+        category: 'SOP',
+        visibility: 'public',
+        utility: 'Electricity'
+      });
+
+      const botSuccess: ChatMessage = {
+        id: `bot_upl_${Date.now() + 1}`,
+        sender: 'assistant',
+        text: `✅ **Knowledge Document Ingested Successfully!**\n\n• **File Name:** \`${file.name}\`\n• **Document ID:** \`${res.document_id || 'DOC_ING'}\`\n• **RBAC Visibility Scope:** \`public\`\n• **Status:** Indexed & Grounded in BM25 Vector Store\n\nThis document is now immediately searchable across all chatbot queries. You can ask me any question regarding its contents!`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        citations: [{
+          document_id: res.document_id || 'DOC_ING',
+          document_name: file.name,
+          page_number: 1,
+          text_snippet: `Ingested utility operational standard operating procedure: ${file.name}`,
+          confidence: 1.0,
+          scope: 'public'
+        }],
+        action_buttons: [
+          { text: `Search: ${file.name.slice(0, 20)}`, action: 'SEND_MESSAGE', target: `What does ${file.name} say?` },
+          { text: 'List All Documents', action: 'SEND_MESSAGE', target: 'List all knowledge base documents' }
+        ]
+      };
+      setMessages((prev) => [...prev, botSuccess]);
+    } catch (err: any) {
+      const botErr: ChatMessage = {
+        id: `bot_upl_err_${Date.now() + 1}`,
+        sender: 'assistant',
+        text: `❌ Failed to ingest document: ${err.message || 'API error'}. Please verify the file and backend service.`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+      setMessages((prev) => [...prev, botErr]);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   // Initialize greeting (matching Image 2 exactly)
   useEffect(() => {
@@ -367,13 +469,26 @@ export const ChatPage: React.FC<{ initialQuery?: string }> = ({ initialQuery }) 
           }}
           className="max-w-4xl mx-auto flex items-center bg-[#1B174F] hover:bg-[#201C5C] focus-within:bg-[#221D63] rounded-2xl border border-[#342C80] focus-within:border-[#6D28F5] p-2 transition shadow-md"
         >
-          {/* Paperclip Icon */}
+          {/* Hidden File Input for Ingesting Documents */}
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFileUpload}
+            accept=".pdf,.txt,.md,.doc,.docx"
+            style={{ display: 'none' }}
+          />
+
+          {/* Paperclip Icon for Document Ingestion */}
           <button
             type="button"
-            className="p-2.5 text-slate-400 hover:text-[#A78BFA] transition rounded-xl"
-            title="Attach reference document"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading || loading}
+            className={`p-2.5 transition rounded-xl ${
+              uploading ? 'text-[#6D28F5] animate-spin' : 'text-slate-400 hover:text-[#A78BFA] hover:bg-white/5'
+            }`}
+            title={user?.role === 'Administrator' ? 'Upload and ingest document into Knowledge Vector Store' : 'Upload reference document (Admin only)'}
           >
-            <Paperclip className="w-4 h-4" />
+            {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
           </button>
 
           {/* Input text */}

@@ -62,7 +62,9 @@ class ComplaintUpdate(BaseModel):
 
 class DocumentIngestRequest(BaseModel):
     title: str
-    content: str
+    content: Optional[str] = None
+    text_content: Optional[str] = None
+    document_id: Optional[str] = None
     scope: str = "public" # public or internal
     utility: str = "Electricity"
     version: str = "2026.1"

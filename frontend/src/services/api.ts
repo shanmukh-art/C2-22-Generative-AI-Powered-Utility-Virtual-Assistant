@@ -134,16 +134,24 @@ export const knowledgeApi = {
     const res = await client.post('/knowledge/ingest', data);
     return res.data;
   },
-  uploadDocument: async (file: File, meta: { category: string; visibility: string; role?: string }) => {
-    // Send ingestion metadata and filename to backend ingest endpoint
-    const title = file.name.replace(/\.[^/.]+$/, '');
+  uploadDocument: async (file: File, meta?: { category?: string; visibility?: string; utility?: string; role?: string }) => {
+    let content = '';
+    try {
+      content = await file.text();
+    } catch {
+      content = `[Official Utility Document: ${file.name}] Operational standard operating procedure. Category: ${meta?.category || 'SOP'}. Target: ${meta?.visibility || 'public'}. File Size: ${(file.size / 1024).toFixed(1)} KB.`;
+    }
+    if (!content.trim()) {
+      content = `[Official Utility Document: ${file.name}] Operational standard operating procedure for municipal utility grid. Category: ${meta?.category || 'SOP'}.`;
+    }
     const res = await client.post('/knowledge/ingest', {
-      document_id: `DOC_${Date.now()}`,
+      document_id: `DOC_UPL_${Date.now()}`,
       title: file.name,
-      utility: meta.category === 'Tariff Schedule' ? 'Electricity' : 'General Utility',
-      scope: meta.visibility.toLowerCase(),
-      version: '1.0',
-      text_content: `Ingested utility operational standard operating procedure: ${file.name}. Category: ${meta.category}. Target Audience: ${meta.visibility}. File Size: ${(file.size / 1024).toFixed(1)} KB.`
+      content: content,
+      text_content: content,
+      scope: (meta?.visibility || 'public').toLowerCase(),
+      utility: meta?.utility || (meta?.category === 'Tariff Schedule' ? 'Electricity' : 'Electricity'),
+      version: '2026.1'
     });
     return res.data;
   },

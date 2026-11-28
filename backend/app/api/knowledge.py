@@ -19,12 +19,13 @@ async def ingest_document(
     Restricted to Administrator role.
     """
     vector_store = KnowledgeVectorStore.get_instance()
-    doc_id = f"DOC_ING_{int(time.time())}"
+    doc_id = payload.document_id or f"DOC_ING_{int(time.time())}"
+    raw_content = payload.content or payload.text_content or f"Utility Operational Document: {payload.title}"
 
     doc_entry = {
         "document_id": doc_id,
         "title": payload.title,
-        "content": payload.content,
+        "content": raw_content,
         "scope": payload.scope,
         "utility": payload.utility,
         "version": payload.version,

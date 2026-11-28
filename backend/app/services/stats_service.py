@@ -284,6 +284,33 @@ class StatsService:
 
         lines.append(f"\n*Source: Verified live MongoDB `{collection_name}` records | Endpoint: `{endpoint}`*")
 
+        action_buttons = []
+        if role in ["Employee", "Administrator"] and table_rows:
+            first_row = table_rows[0]
+            fid = first_row["id"]
+            fst = (first_row["status"] or "").lower()
+            if collection_name == "service_requests":
+                if any(k in fst for k in ["submitted", "open", "pending", "awaiting"]):
+                    action_buttons.append({"text": f"✅ Accept & Assign: {fid}", "action": "SEND_MESSAGE", "target": f"Accept and assign {fid} to Rajesh Kumar"})
+                    action_buttons.append({"text": f"Assign to Suresh Rao", "action": "SEND_MESSAGE", "target": f"Assign {fid} to Suresh Rao"})
+                elif any(k in fst for k in ["assigned", "progress"]):
+                    action_buttons.append({"text": f"🚀 Mark In Progress: {fid}", "action": "SEND_MESSAGE", "target": f"Mark {fid} as In Progress"})
+                    action_buttons.append({"text": f"🎉 Mark Completed: {fid}", "action": "SEND_MESSAGE", "target": f"Mark {fid} as Completed"})
+            elif collection_name == "complaints":
+                if any(k in fst for k in ["submitted", "open", "pending"]):
+                    action_buttons.append({"text": f"🛡️ Accept Complaint: {fid}", "action": "SEND_MESSAGE", "target": f"Accept complaint {fid}"})
+                    action_buttons.append({"text": f"Resolve: {fid}", "action": "SEND_MESSAGE", "target": f"Resolve complaint {fid}"})
+            elif collection_name == "operational_logs":
+                if "resolved" not in fst:
+                    action_buttons.append({"text": f"Mark Resolved: {fid}", "action": "SEND_MESSAGE", "target": f"Resolve incident {fid}"})
+        elif role == "Customer":
+            action_buttons = [
+                {"text": "⚡ Apply for New Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"},
+                {"text": "📝 Name Ownership Transfer", "action": "SEND_MESSAGE", "target": "Name ownership transfer"},
+                {"text": "⏸️ Temporary Disconnection", "action": "SEND_MESSAGE", "target": "Temporary disconnection"},
+                {"text": "🛡️ Lodge Grievance", "action": "SEND_MESSAGE", "target": "I want to lodge a grievance"}
+            ]
+
         return {
             "reply": "\n".join(lines),
             "intent": "DYNAMIC_DATA_QUERY",
@@ -308,6 +335,7 @@ class StatsService:
                     "rows": table_rows
                 }
             ],
+            "action_buttons": action_buttons,
             "total_count": total_matching,
             "showing_count": shown_count
         }

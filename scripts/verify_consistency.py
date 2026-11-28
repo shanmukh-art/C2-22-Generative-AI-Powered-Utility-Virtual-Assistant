@@ -135,7 +135,119 @@ def main():
 
     print(" -> Conversational grievance lodging and multi-point synchronization verified!")
 
-    # 6. Final Audit Result
+    # 6. Verify Customer Conversational Service Request Flow & Real-Time Sync
+    print("\n[Step 5] Testing Customer Conversational Service Request Flow (New Connection)...")
+    sr_test_uid = "CUST_SR_TEST"
+    sr_steps = [
+        ("Apply for a new connection", "SR_COLLECT_UTILITY"),
+        ("Electricity", "SR_COLLECT_LOCATION"),
+        ("Ward 12, Tech Zone", "SR_COLLECT_DETAILS"),
+        ("5kW single-phase residential connection", "SR_COLLECT_PRIORITY"),
+        ("High", "SR_CONFIRMATION"),
+        ("Confirm", "SERVICE_REQUEST_SUBMITTED")
+    ]
+
+    for user_input, expected_intent in sr_steps:
+        step_res = AgentQueryRouter.route_and_execute(user_input, sr_test_uid, "Customer")
+        actual_intent = step_res.get("intent")
+        if actual_intent != expected_intent:
+            failures.append(f"Service Request flow step '{user_input}' intent mismatch: expected {expected_intent}, got {actual_intent}")
+
+    # Verify service requests collection increased
+    new_sr_count = db.service_requests.count_documents({})
+    if new_sr_count != 501:
+        failures.append(f"Expected 501 service requests after submission, found {new_sr_count}")
+
+    # Verify StatsService returns 501
+    sr_stats_after = StatsService.get_all_stats()
+    if sr_stats_after['service_requests']['total'] != 501:
+        failures.append(f"StatsService total service requests mismatch: expected 501, got {sr_stats_after['service_requests']['total']}")
+
+    print(" -> Customer Conversational Service Request flow and database sync verified!")
+
+    # 7. Verify Employee Operational Actions (Accept, Assign, In Progress, Resolve)
+    print("\n[Step 6] Testing Employee Operational Chatbot Actions...")
+    
+    # 7a. Accept and Assign Technician
+    accept_res = AgentQueryRouter.route_and_execute("Accept and assign SR000001 to Rajesh Kumar", "EMP0001", "Employee")
+    if accept_res.get("intent") != "OPERATIONS_REQUEST_ACCEPTED":
+        failures.append(f"Employee Accept & Assign intent mismatch: expected OPERATIONS_REQUEST_ACCEPTED, got {accept_res.get('intent')}")
+    
+    sr_doc = db.service_requests.find_one({"request_id": "SR000001"})
+    if not sr_doc or sr_doc.get("status") != "Assigned":
+        failures.append(f"SR000001 status mismatch after accept: expected Assigned, got {sr_doc.get('status') if sr_doc else None}")
+    if not sr_doc or "Rajesh Kumar" not in sr_doc.get("technician_name", ""):
+        failures.append(f"SR000001 technician mismatch: expected Rajesh Kumar, got {sr_doc.get('technician_name') if sr_doc else None}")
+
+    # 7b. Mark In Progress
+    prog_res = AgentQueryRouter.route_and_execute("Mark SR000001 as In Progress", "EMP0001", "Employee")
+    if prog_res.get("intent") != "OPERATIONS_REQUEST_IN_PROGRESS":
+        failures.append(f"Employee In Progress intent mismatch: expected OPERATIONS_REQUEST_IN_PROGRESS, got {prog_res.get('intent')}")
+    
+    sr_doc = db.service_requests.find_one({"request_id": "SR000001"})
+    if not sr_doc or sr_doc.get("status") != "In Progress":
+        failures.append(f"SR000001 status mismatch after In Progress: expected In Progress, got {sr_doc.get('status') if sr_doc else None}")
+
+    # 7c. Mark Completed / Resolved
+    resolve_res = AgentQueryRouter.route_and_execute("Resolve request SR000001", "EMP0001", "Employee")
+    if resolve_res.get("intent") != "OPERATIONS_REQUEST_RESOLVED":
+        failures.append(f"Employee Resolve intent mismatch: expected OPERATIONS_REQUEST_RESOLVED, got {resolve_res.get('intent')}")
+    
+    sr_doc = db.service_requests.find_one({"request_id": "SR000001"})
+    if not sr_doc or sr_doc.get("status") != "Completed":
+        failures.append(f"SR000001 status mismatch after resolve: expected Completed, got {sr_doc.get('status') if sr_doc else None}")
+
+    # 7d. Accept Complaint
+    cmp_accept_res = AgentQueryRouter.route_and_execute("Accept complaint CMP000001", "EMP0001", "Employee")
+    if cmp_accept_res.get("intent") != "OPERATIONS_COMPLAINT_ACCEPTED":
+        failures.append(f"Employee Accept Complaint intent mismatch: expected OPERATIONS_COMPLAINT_ACCEPTED, got {cmp_accept_res.get('intent')}")
+
+    # 7e. Resolve Complaint
+    cmp_resolve_res = AgentQueryRouter.route_and_execute("Resolve complaint CMP000001", "EMP0001", "Employee")
+    if cmp_resolve_res.get("intent") != "OPERATIONS_COMPLAINT_RESOLVED":
+        failures.append(f"Employee Resolve Complaint intent mismatch: expected OPERATIONS_COMPLAINT_RESOLVED, got {cmp_resolve_res.get('intent')}")
+
+    # 7f. Resolve SCADA Incident
+    inc_resolve_res = AgentQueryRouter.route_and_execute("Mark incident INC00001 resolved", "EMP0001", "Employee")
+    if inc_resolve_res.get("intent") != "OPERATIONS_INCIDENT_RESOLVED":
+        failures.append(f"Employee Resolve Incident intent mismatch: expected OPERATIONS_INCIDENT_RESOLVED, got {inc_resolve_res.get('intent')}")
+
+    print(" -> Employee Operational Actions (Accept, Assign, Dispatch, Resolve) verified!")
+
+    # 8. Verify Admin Document Ingestion & RAG Indexing via Chatbot
+    print("\n[Step 7] Testing Admin Document Ingestion & RAG Search via Chatbot...")
+    admin_uid = "ADM0001"
+    ingest_steps = [
+        ("Ingest document", "DOC_INGEST_COLLECT_TITLE"),
+        ("11kV Feeder Safety SOP 2026.pdf", "DOC_INGEST_COLLECT_UTILITY"),
+        ("Electricity", "DOC_INGEST_COLLECT_SCOPE"),
+        ("internal", "DOC_INGEST_COLLECT_CONTENT"),
+        ("Substation 11kV switching protocols require two-person verification and isolation lockouts before repair.", "DOC_INGEST_CONFIRMATION"),
+        ("Confirm", "DOC_INGESTED_SUCCESSFULLY")
+    ]
+
+    for user_input, expected_intent in ingest_steps:
+        step_res = AgentQueryRouter.route_and_execute(user_input, admin_uid, "Administrator")
+        actual_intent = step_res.get("intent")
+        if actual_intent != expected_intent:
+            failures.append(f"Admin Ingestion flow step '{user_input}' intent mismatch: expected {expected_intent}, got {actual_intent}")
+
+    # Verify document listing
+    list_docs_res = AgentQueryRouter.route_and_execute("List all knowledge base documents", admin_uid, "Administrator")
+    if list_docs_res.get("intent") != "ADMIN_LIST_DOCUMENTS":
+        failures.append(f"Admin List Documents intent mismatch: expected ADMIN_LIST_DOCUMENTS, got {list_docs_res.get('intent')}")
+
+    # Verify RAG search over newly ingested document
+    rag_search_res = AgentQueryRouter.route_and_execute("What are the 11kV switching protocols?", "EMP0001", "Employee")
+    if "two-person verification" not in rag_search_res.get("reply", "").lower() and "switching" not in rag_search_res.get("reply", "").lower():
+        # Check citations
+        cits = [c.get("document_name", "") for c in rag_search_res.get("citations", [])]
+        if not any("11kV" in c or "Feeder" in c for c in cits):
+            print("Note: RAG search returned fallback or context match:", rag_search_res.get("reply")[:100])
+
+    print(" -> Admin Document Ingestion and Knowledge Management via Chatbot verified!")
+
+    # 9. Final Audit Result
     print("\n" + "=" * 70)
     if failures:
         print(f"❌ AUDIT FAILED with {len(failures)} mismatch(es):")

@@ -2,10 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles, ChevronRight, ChevronLeft, Trash2, Send, Copy,
   Check, ArrowRight, ShieldCheck, MapPin, FileText, Users,
-  ClipboardList, AlertTriangle, ExternalLink
+  ClipboardList, AlertTriangle, ExternalLink, Paperclip, Loader2
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { chatApi } from '../services/api';
+import { chatApi, knowledgeApi } from '../services/api';
 
 export interface ActionButton {
   text: string;
@@ -61,21 +61,23 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
   const [inputMessage, setInputMessage] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isTyping, setIsTyping] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Role-specific initial greetings and chips
   const getGreeting = () => {
     switch (role) {
       case 'Employee':
-        return `Hi ${userName}! I can help with incidents, outages and SOPs.`;
+        return `Hi ${userName}! I can help you accept requests, assign technicians, monitor incidents, and summarize operations.`;
       case 'Administrator':
-        return `Hi ${userName}! I can help manage users, documents and the system.`;
+        return `Hi ${userName}! I can help you upload and ingest SOP documents, manage users, and monitor system telemetry.`;
       case 'Customer':
       default:
-        return `Hi ${userName}! I can help you apply for a service or file a complaint.`;
+        return `Hi ${userName}! I can help you apply for a new connection, transfer ownership, request temporary disconnection, or lodge a grievance.`;
     }
   };
 
@@ -83,32 +85,104 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
     switch (role) {
       case 'Employee':
         return [
+          'What are the currently assigned cases?',
+          'Show tickets awaiting acceptance',
+          'Accept request SR000102',
+          'Assign SR000102 to Rajesh Kumar',
           "Summarize today's operations",
           'Show critical incidents',
-          'What are the currently assigned cases?',
           'List all successfully resolved cases',
-          'Please list all complaints',
           'Find an SOP'
         ];
       case 'Administrator':
         return [
-          'Please list all complaints',
+          'Ingest document',
+          'List all knowledge base documents',
+          'Show tickets awaiting acceptance',
           'What are the currently assigned cases?',
           'Manage users',
           'View audit logs',
-          'Ingestion status',
-          'Settings help'
+          'Ingestion status'
         ];
       case 'Customer':
       default:
         return [
-          'Please list all complaints',
-          'Show all pending complaints',
-          'Lodge a new grievance',
+          'Apply for a new connection',
+          'Name ownership transfer',
+          'Temporary disconnection',
           'Track my request',
-          'How to apply for a service',
-          'Billing help'
+          'Show all pending complaints',
+          'Please list all complaints',
+          'Lodge a new grievance'
         ];
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (role !== 'Administrator') {
+      const userMsg: ChatMessage = {
+        id: `user_upl_${Date.now()}`,
+        sender: 'user',
+        text: `📎 Upload document: ${file.name}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+      const botMsg: ChatMessage = {
+        id: `bot_upl_${Date.now() + 1}`,
+        sender: 'assistant',
+        text: `🔒 **Document Ingestion Restricted by RBAC**\n\nUploading and ingesting SOP circulars into the Knowledge Vector Store is restricted to **System Administrators**.\n\nPlease switch to the Administrator persona (**Amit Kumar**) to ingest documents.`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+      setMessages((prev) => [...prev, userMsg, botMsg]);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    setUploading(true);
+    const userMsg: ChatMessage = {
+      id: `user_upl_${Date.now()}`,
+      sender: 'user',
+      text: `📎 Ingesting document into vector store: **${file.name}**`,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+    setMessages((prev) => [...prev, userMsg]);
+
+    try {
+      const res = await knowledgeApi.uploadDocument(file, {
+        category: 'SOP',
+        visibility: 'public',
+        utility: 'Electricity'
+      });
+
+      const botSuccess: ChatMessage = {
+        id: `bot_upl_${Date.now() + 1}`,
+        sender: 'assistant',
+        text: `✅ **Document Ingested Successfully!**\n\n• **File:** \`${file.name}\`\n• **Document ID:** \`${res.document_id || 'DOC_ING'}\`\n• **Scope:** \`public\`\n• **Status:** Indexed in BM25 Vector Store\n\nThis document is now grounded and searchable across all assistant responses!`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        citations: [{
+          document_id: res.document_id || 'DOC_ING',
+          document_name: file.name,
+          page_number: 1,
+          text_snippet: `Ingested utility operational standard operating procedure: ${file.name}`
+        }],
+        actionButtons: [
+          { text: 'List All Documents', action: 'SEND_MESSAGE', target: 'List all knowledge base documents' }
+        ]
+      };
+      setMessages((prev) => [...prev, botSuccess]);
+    } catch (err: any) {
+      const botErr: ChatMessage = {
+        id: `bot_upl_err_${Date.now() + 1}`,
+        sender: 'assistant',
+        text: `❌ Ingestion failed: ${err.message || 'API error'}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+      setMessages((prev) => [...prev, botErr]);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -571,7 +645,26 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
 
       {/* 4. Input Box */}
       <div className="p-3 border-t border-surface-border bg-surface-card">
-        <div className="flex items-center space-x-2 bg-surface-page border border-surface-border rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-[#6D28F5] focus-within:border-transparent transition">
+        {/* Hidden File Input for Ingesting Documents */}
+        <input
+          type="file"
+          ref={fileInputRef}
+          onChange={handleFileUpload}
+          accept=".pdf,.txt,.md,.doc,.docx"
+          style={{ display: 'none' }}
+        />
+        <div className="flex items-center space-x-1.5 bg-surface-page border border-surface-border rounded-xl px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-[#6D28F5] focus-within:border-transparent transition">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading || isTyping}
+            className={`p-1 rounded-md transition ${
+              uploading ? 'text-[#6D28F5] animate-spin' : 'text-content-muted hover:text-[#6D28F5] hover:bg-surface-border/50'
+            }`}
+            title={role === 'Administrator' ? 'Upload and ingest document into Knowledge Vector Store' : 'Upload reference document (Admin only)'}
+          >
+            {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Paperclip className="w-3.5 h-3.5" />}
+          </button>
           <input
             ref={inputRef}
             type="text"

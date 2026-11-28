@@ -9,8 +9,10 @@ from app.database.mongo import get_database
 from app.services.stats_service import StatsService
 
 class AgentQueryRouter:
-    # In-memory storage for multi-step conversational grievance filing per user
+    # In-memory storage for multi-step conversational flows per user
     active_grievance_flows: Dict[str, Dict[str, Any]] = {}
+    active_service_request_flows: Dict[str, Dict[str, Any]] = {}
+    active_admin_ingest_flows: Dict[str, Dict[str, Any]] = {}
     @staticmethod
     def log_audit(user_id: str, role: str, action: str, resource: str, details: str = "", status: str = "SUCCESS"):
         try:
@@ -370,6 +372,969 @@ class AgentQueryRouter:
         }
 
     @classmethod
+    def handle_conversational_service_request(cls, query: str, lower: str, user_id: str, role: str, start_time: float) -> Optional[Dict[str, Any]]:
+        db = get_database()
+
+        # 1. Cancellation check
+        if any(k in lower for k in ["cancel", "abort", "exit", "stop", "restart", "nevermind"]):
+            if user_id in cls.active_service_request_flows:
+                del cls.active_service_request_flows[user_id]
+            cls.log_audit(user_id, role, "CANCEL_SERVICE_REQUEST_FLOW", "chatbot", "Cancelled service request flow", "CANCELLED")
+            return {
+                "reply": "❌ Service request application has been cancelled. How else can I assist you with your utility services?",
+                "intent": "SERVICE_REQUEST_CANCELLED",
+                "citations": [],
+                "cards": [],
+                "action_buttons": [
+                    {"text": "⚡ Apply for New Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"},
+                    {"text": "📝 Name Ownership Transfer", "action": "SEND_MESSAGE", "target": "Name ownership transfer"},
+                    {"text": "⏸️ Temporary Disconnection", "action": "SEND_MESSAGE", "target": "Temporary disconnection"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        flow = cls.active_service_request_flows.get(user_id)
+        if not flow:
+            flow = {"step": "COLLECT_REQUEST_TYPE", "data": {}}
+            cls.active_service_request_flows[user_id] = flow
+
+            # Pre-extract application type
+            if any(k in lower for k in ["new connection", "add connection", "new electric", "new power", "new water", "new gas", "add a new connection"]):
+                flow["data"]["request_type"] = "New Connection"
+            elif any(k in lower for k in ["name transfer", "ownership transfer", "change name", "ownership"]):
+                flow["data"]["request_type"] = "Name / Ownership Transfer"
+            elif any(k in lower for k in ["temporary disconnection", "temporary disconnect", "disconnect temporarily", "pause connection", "suspend connection"]):
+                flow["data"]["request_type"] = "Temporary Disconnection"
+            elif any(k in lower for k in ["load change", "tariff upgrade", "change load", "increase load", "upgrade load"]):
+                flow["data"]["request_type"] = "Load Change / Tariff Upgrade"
+            elif any(k in lower for k in ["meter inspection", "meter testing", "test meter", "check meter"]):
+                flow["data"]["request_type"] = "Meter Inspection & Testing"
+
+            # Pre-extract utility
+            if any(k in lower for k in ["electricity", "power", "electric"]): flow["data"]["utility"] = "Electricity"
+            elif any(k in lower for k in ["water", "sewage", "pipeline"]): flow["data"]["utility"] = "Water"
+            elif "gas" in lower: flow["data"]["utility"] = "Gas"
+            elif any(k in lower for k in ["telecom", "broadband", "fiber", "internet"]): flow["data"]["utility"] = "Telecom"
+            elif any(k in lower for k in ["waste", "sanitation", "garbage"]): flow["data"]["utility"] = "Solid Waste"
+
+            # Pre-extract ward / location
+            ward_match = re.search(r'\b(ward\s*\d+)\b', lower)
+            if ward_match: flow["data"]["service_location"] = ward_match.group(1).title()
+
+            # Pre-extract priority
+            if "critical" in lower: flow["data"]["priority"] = "Critical"
+            elif "high" in lower: flow["data"]["priority"] = "High"
+            elif "low" in lower: flow["data"]["priority"] = "Low"
+            elif "medium" in lower: flow["data"]["priority"] = "Medium"
+        else:
+            current_step = flow.get("step")
+            if current_step == "COLLECT_REQUEST_TYPE":
+                if any(k in lower for k in ["new connection", "new", "1"]): flow["data"]["request_type"] = "New Connection"
+                elif any(k in lower for k in ["name", "ownership", "transfer", "2"]): flow["data"]["request_type"] = "Name / Ownership Transfer"
+                elif any(k in lower for k in ["temporary", "disconnect", "disconnection", "3"]): flow["data"]["request_type"] = "Temporary Disconnection"
+                elif any(k in lower for k in ["load", "tariff", "upgrade", "4"]): flow["data"]["request_type"] = "Load Change / Tariff Upgrade"
+                elif any(k in lower for k in ["meter", "inspection", "testing", "5"]): flow["data"]["request_type"] = "Meter Inspection & Testing"
+                else: flow["data"]["request_type"] = query.strip()
+
+            elif current_step == "COLLECT_UTILITY":
+                if any(k in lower for k in ["electricity", "power"]): flow["data"]["utility"] = "Electricity"
+                elif any(k in lower for k in ["water", "sewage"]): flow["data"]["utility"] = "Water"
+                elif "gas" in lower: flow["data"]["utility"] = "Gas"
+                elif any(k in lower for k in ["telecom", "broadband", "fiber"]): flow["data"]["utility"] = "Telecom"
+                elif any(k in lower for k in ["waste", "sanitation", "garbage"]): flow["data"]["utility"] = "Solid Waste"
+                else: flow["data"]["utility"] = query.title()
+
+            elif current_step == "COLLECT_LOCATION":
+                if any(k in lower for k in ["gps", "auto", "detect", "current location"]):
+                    flow["data"]["service_location"] = "Ward 12, Tech Zone (Auto GPS: 17.4485° N, 78.3908° E)"
+                    flow["data"]["latitude"] = 17.4485
+                    flow["data"]["longitude"] = 78.3908
+                else:
+                    flow["data"]["service_location"] = query.strip()
+
+            elif current_step == "COLLECT_DETAILS":
+                flow["data"]["description"] = query.strip()
+
+            elif current_step == "COLLECT_PRIORITY":
+                if "critical" in lower: flow["data"]["priority"] = "Critical"
+                elif "high" in lower: flow["data"]["priority"] = "High"
+                elif "low" in lower: flow["data"]["priority"] = "Low"
+                else: flow["data"]["priority"] = "Medium"
+
+            elif current_step == "CONFIRMATION":
+                if any(k in lower for k in ["confirm", "yes", "submit", "proceed", "apply"]):
+                    d = flow["data"]
+                    # Atomic sequence generation
+                    seq_doc = db.counters.find_one_and_update(
+                        {"_id": "service_request_id"},
+                        {"$inc": {"seq": 1}},
+                        upsert=True,
+                        return_document=True
+                    )
+                    next_num = seq_doc.get("seq", 501)
+                    latest = db.service_requests.find_one(sort=[("request_id", -1)])
+                    if latest and latest.get("request_id"):
+                        try:
+                            num = int(str(latest["request_id"]).replace("SR", ""))
+                            if num >= next_num:
+                                next_num = num + 1
+                                db.counters.update_one({"_id": "service_request_id"}, {"$set": {"seq": next_num}})
+                        except Exception:
+                            pass
+                    request_id = f"SR{str(next_num).zfill(6)}"
+                    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    utility = d.get("utility", "Electricity")
+                    department = f"{utility} Department"
+                    req_type = d.get("request_type", "New Connection")
+
+                    doc = {
+                        "request_id": request_id,
+                        "customer_id": user_id,
+                        "utility": utility,
+                        "department": department,
+                        "request_type": req_type,
+                        "status": "Submitted",
+                        "priority": d.get("priority", "Medium"),
+                        "created_at": now,
+                        "updated_at": now,
+                        "service_location": d.get("service_location", "Ward 12, Tech Zone"),
+                        "latitude": d.get("latitude", 17.4482),
+                        "longitude": d.get("longitude", 78.3845),
+                        "description": d.get("description", f"Application for {req_type}"),
+                        "assigned_staff_id": "EMP0001",
+                        "technician_name": "Rajesh Kumar (Lead Technician)",
+                        "technician_phone": "+91 98480 22319",
+                        "technician_status": "En Route",
+                        "technician_lat": 17.4602,
+                        "technician_lng": 78.3925,
+                        "technician_eta_mins": 14,
+                        "technician_distance_km": 1.8
+                    }
+                    db.service_requests.insert_one(doc)
+                    cls.log_audit(user_id, role, "CREATE_SERVICE_REQUEST_CHATBOT", request_id, f"Created {req_type} via chatbot", "SUCCESS")
+                    del cls.active_service_request_flows[user_id]
+
+                    return {
+                        "reply": (
+                            f"✅ **Service Request Submitted Successfully!**\n\n"
+                            f"• **Request ID:** `{request_id}`\n"
+                            f"• **Application Type:** **{req_type}**\n"
+                            f"• **Utility Sector:** {utility}\n"
+                            f"• **Department:** {department}\n"
+                            f"• **Initial Status:** **Submitted** (Awaiting Regional Intake)\n"
+                            f"• **Premises Location:** {doc['service_location']}\n"
+                            f"• **Priority:** {doc['priority']}\n"
+                            f"• **Assigned Field Engineer:** {doc['technician_name']} ({doc['technician_phone']})\n"
+                            f"• **Telemetry Status:** En Route · ETA {doc['technician_eta_mins']} mins ({doc['technician_distance_km']} km away)\n\n"
+                            f"Your application has been registered in the municipal database. It is immediately available across all your queries and in all dashboard statistics."
+                        ),
+                        "intent": "SERVICE_REQUEST_SUBMITTED",
+                        "citations": [
+                            {
+                                "document_id": "CRM_REGISTRY",
+                                "document_name": "MongoDB service_requests",
+                                "page_number": 1,
+                                "text_snippet": f"Inserted {request_id} ({req_type}) with status Submitted",
+                                "confidence": 1.0,
+                                "scope": "live_db"
+                            }
+                        ],
+                        "cards": [
+                            {
+                                "type": "DATA_TABLE",
+                                "title": "New Registered Service Request",
+                                "total_count": 1,
+                                "showing_count": 1,
+                                "filter_summary": f"Type: {req_type}, Status: Submitted",
+                                "rows": [
+                                    {
+                                        "id": request_id,
+                                        "utility": utility,
+                                        "status": "Submitted",
+                                        "priority": doc["priority"],
+                                        "location": doc["service_location"],
+                                        "assignee": doc["technician_name"],
+                                        "description": doc["description"]
+                                    }
+                                ]
+                            }
+                        ],
+                        "action_buttons": [
+                            {"text": f"Track Request: {request_id}", "action": "SEND_MESSAGE", "target": f"Track request {request_id}"},
+                            {"text": "View My Requests", "action": "SEND_MESSAGE", "target": "Track my request"},
+                            {"text": "Apply for Another Service", "action": "SEND_MESSAGE", "target": "Apply for a service"}
+                        ],
+                        "confidence": 1.0,
+                        "latency_ms": int((time.time() - start_time) * 1000)
+                    }
+                else:
+                    return {
+                        "reply": "Please reply **Confirm** to submit this application to the municipal utility desk, or **Cancel** to abort.",
+                        "intent": "SERVICE_REQUEST_CONFIRMATION",
+                        "action_buttons": [
+                            {"text": "✅ Confirm & Submit", "action": "SEND_MESSAGE", "target": "Confirm"},
+                            {"text": "❌ Cancel", "action": "SEND_MESSAGE", "target": "Cancel"}
+                        ],
+                        "confidence": 1.0,
+                        "latency_ms": int((time.time() - start_time) * 1000)
+                    }
+
+        # Step prompts
+        d = flow["data"]
+        if "request_type" not in d:
+            flow["step"] = "COLLECT_REQUEST_TYPE"
+            return {
+                "reply": (
+                    "I will guide you step-by-step through submitting your official utility application.\n\n"
+                    "**Step 1 of 5: Application Type**\n"
+                    "What service would you like to apply for?\n"
+                    "1. **New Connection** (New premises power/water/gas hookup)\n"
+                    "2. **Name / Ownership Transfer** (Transfer connection to new legal owner)\n"
+                    "3. **Temporary Disconnection** (Temporary suspension during renovation/travel)\n"
+                    "4. **Load Change / Tariff Upgrade** (Change approved kW load or tariff category)\n"
+                    "5. **Meter Inspection & Testing** (Test calibration or inspect faulty meter)"
+                ),
+                "intent": "SR_COLLECT_TYPE",
+                "action_buttons": [
+                    {"text": "⚡ New Connection", "action": "SEND_MESSAGE", "target": "New Connection"},
+                    {"text": "📝 Name / Ownership Transfer", "action": "SEND_MESSAGE", "target": "Name Ownership Transfer"},
+                    {"text": "⏸️ Temporary Disconnection", "action": "SEND_MESSAGE", "target": "Temporary Disconnection"},
+                    {"text": "📈 Load Change / Upgrade", "action": "SEND_MESSAGE", "target": "Load Change"},
+                    {"text": "🔍 Meter Inspection", "action": "SEND_MESSAGE", "target": "Meter Inspection"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        if "utility" not in d:
+            flow["step"] = "COLLECT_UTILITY"
+            return {
+                "reply": (
+                    f"Application Type: **{d['request_type']}**\n\n"
+                    "**Step 2 of 5: Utility Sector**\n"
+                    "Which utility department does this request apply to?\n"
+                    "• **Electricity**\n"
+                    "• **Water**\n"
+                    "• **Gas**\n"
+                    "• **Telecom**\n"
+                    "• **Solid Waste**"
+                ),
+                "intent": "SR_COLLECT_UTILITY",
+                "action_buttons": [
+                    {"text": "Electricity", "action": "SEND_MESSAGE", "target": "Electricity"},
+                    {"text": "Water", "action": "SEND_MESSAGE", "target": "Water"},
+                    {"text": "Gas", "action": "SEND_MESSAGE", "target": "Gas"},
+                    {"text": "Telecom", "action": "SEND_MESSAGE", "target": "Telecom"},
+                    {"text": "Solid Waste", "action": "SEND_MESSAGE", "target": "Solid Waste"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        if "service_location" not in d:
+            flow["step"] = "COLLECT_LOCATION"
+            return {
+                "reply": (
+                    f"Utility Sector: **{d['utility']}** ({d['request_type']})\n\n"
+                    "**Step 3 of 5: Premises Location & Ward**\n"
+                    "Please enter the premises address or ward (e.g. `Ward 12, Tech Zone`), or click **📍 Auto-Detect GPS** below:"
+                ),
+                "intent": "SR_COLLECT_LOCATION",
+                "action_buttons": [
+                    {"text": "📍 Auto-Detect GPS", "action": "SEND_MESSAGE", "target": "GPS"},
+                    {"text": "Ward 12, Tech Zone", "action": "SEND_MESSAGE", "target": "Ward 12, Tech Zone"},
+                    {"text": "Ward 4, Green Park", "action": "SEND_MESSAGE", "target": "Ward 4, Green Park"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        if "description" not in d:
+            flow["step"] = "COLLECT_DETAILS"
+            req_t = d["request_type"]
+            prompt_text = "Please enter the application details:"
+            if req_t == "New Connection":
+                prompt_text = "Please specify required capacity/load (e.g. *Residential 5kW single-phase* or *Commercial 15kW*), property type, and intended purpose:"
+            elif req_t == "Name / Ownership Transfer":
+                prompt_text = "Please provide the Existing Consumer ID and the New Legal Owner's Full Name (e.g., *Consumer #EL-90214, New Owner: Sunita Devi, deed registered 2026*):"
+            elif req_t == "Temporary Disconnection":
+                prompt_text = "Please specify your Consumer Number, duration needed (e.g., *3 months*), and reason (e.g., *Home renovation, preserve meter security*):"
+            elif req_t == "Load Change / Tariff Upgrade":
+                prompt_text = "Please provide your Consumer Number, existing sanctioned load, and requested new load in kW (e.g., *Consumer #EL-44011, Upgrade from 3kW to 8kW commercial*):"
+            elif req_t == "Meter Inspection & Testing":
+                prompt_text = "Please provide your Meter Number and reason for inspection (e.g., *Meter #MTR-8842, Display erratic/fast recording suspected*):"
+
+            return {
+                "reply": (
+                    f"Location: **{d['service_location']}**\n\n"
+                    f"**Step 4 of 5: Application Details ({req_t})**\n"
+                    f"{prompt_text}"
+                ),
+                "intent": "SR_COLLECT_DETAILS",
+                "action_buttons": [],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        if "priority" not in d:
+            flow["step"] = "COLLECT_PRIORITY"
+            return {
+                "reply": (
+                    "**Step 5 of 5: Priority Level**\n"
+                    "Select priority urgency for this application:\n"
+                    "• **Medium** — Standard processing window\n"
+                    "• **High** — Urgent commercial commissioning\n"
+                    "• **Critical** — Essential public / healthcare service\n"
+                    "• **Low** — Routine scheduled request"
+                ),
+                "intent": "SR_COLLECT_PRIORITY",
+                "action_buttons": [
+                    {"text": "Medium", "action": "SEND_MESSAGE", "target": "Medium"},
+                    {"text": "High", "action": "SEND_MESSAGE", "target": "High"},
+                    {"text": "Critical", "action": "SEND_MESSAGE", "target": "Critical"},
+                    {"text": "Low", "action": "SEND_MESSAGE", "target": "Low"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        # Confirmation step
+        flow["step"] = "CONFIRMATION"
+        return {
+            "reply": (
+                "### 📋 Application Submission Summary\n"
+                "Please review your service request details before final submission:\n\n"
+                f"• **Application Type:** **{d['request_type']}**\n"
+                f"• **Utility Sector:** {d['utility']}\n"
+                f"• **Premises Location:** {d['service_location']}\n"
+                f"• **Application Details:** {d['description']}\n"
+                f"• **Priority:** **{d['priority']}**\n\n"
+                "Reply **Confirm** to lodge this application, or **Cancel** to abort."
+            ),
+            "intent": "SR_CONFIRMATION",
+            "action_buttons": [
+                {"text": "✅ Confirm & Submit", "action": "SEND_MESSAGE", "target": "Confirm"},
+                {"text": "❌ Cancel", "action": "SEND_MESSAGE", "target": "Cancel"}
+            ],
+            "confidence": 1.0,
+            "latency_ms": int((time.time() - start_time) * 1000)
+        }
+
+    @classmethod
+    def handle_employee_action(cls, query: str, lower: str, user_id: str, role: str, start_time: float) -> Optional[Dict[str, Any]]:
+        db = get_database()
+
+        # Check if the query is an employee operational command
+        sr_match = re.search(r'\b(SR\d{5,6})\b', query, re.IGNORECASE)
+        cmp_match = re.search(r'\b(CMP\d{5,6})\b', query, re.IGNORECASE)
+        inc_match = re.search(r'\b(INC\d{3,6})\b', query, re.IGNORECASE)
+
+        has_action_verb = any(v in lower for v in ["accept", "assign", "resolve", "complete", "dispatch", "close", "reassign", "mark", "progress", "in progress", "update", "set"])
+
+        is_employee_cmd = any(lower.startswith(k) or f" {k} " in f" {lower} " for k in [
+            "accept request", "accept ticket", "accept and assign", "assign ticket", "assign request",
+            "assign technician", "assign to", "mark request", "mark ticket", "mark sr", "resolve request", "resolve ticket",
+            "complete request", "close request", "accept complaint", "resolve complaint", "resolve incident", "mark incident"
+        ])
+
+        if not (is_employee_cmd or (has_action_verb and (sr_match or cmp_match or inc_match))):
+            return None
+
+        # RBAC Check: Employee or Administrator role required
+        if role not in ["Employee", "Administrator"]:
+            cls.log_audit(user_id, role, "EMPLOYEE_ACTION_RBAC_DENIED", "operations", query, "DENIED")
+            return {
+                "reply": (
+                    "🔒 **Access Restricted by RBAC**:\n\n"
+                    "Accepting service requests, assigning technicians, and updating incident statuses are restricted to **Utility Employees** and **System Administrators**.\n\n"
+                    "Please switch to an Employee persona (Priya Singh) or Administrator persona (Amit Kumar) to perform operations workbench actions."
+                ),
+                "intent": "RBAC_RESTRICTED",
+                "citations": [],
+                "cards": [],
+                "action_buttons": [
+                    {"text": "Track My Requests", "action": "SEND_MESSAGE", "target": "Track my request"},
+                    {"text": "Lodge a Grievance", "action": "SEND_MESSAGE", "target": "I want to lodge a grievance"}
+                ],
+                "security_alert": True,
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        # ---------------------------------------------------------
+        # Case A: Service Request Actions (Accept / Assign / Resolve)
+        # ---------------------------------------------------------
+        if sr_match:
+            req_id = sr_match.group(1).upper()
+            req = db.service_requests.find_one({"request_id": req_id})
+            if not req:
+                return {
+                    "reply": f"❌ Service request **{req_id}** was not found in the database.",
+                    "intent": "EMPLOYEE_ACTION_NOT_FOUND",
+                    "citations": [],
+                    "cards": [],
+                    "action_buttons": [
+                        {"text": "Show Tickets Awaiting Acceptance", "action": "SEND_MESSAGE", "target": "Show tickets awaiting acceptance"}
+                    ],
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+            if "resolve" in lower or "complete" in lower or "close" in lower or "mark completed" in lower:
+                db.service_requests.update_one(
+                    {"request_id": req_id},
+                    {"$set": {
+                        "status": "Completed",
+                        "technician_status": "Completed",
+                        "updated_at": now_str
+                    }}
+                )
+                cls.log_audit(user_id, role, "OPERATIONS_RESOLVE_REQUEST_CHATBOT", req_id, "Marked Completed via Chatbot", "SUCCESS")
+                return {
+                    "reply": (
+                        f"✅ **Service Request {req_id} Marked Completed!**\n\n"
+                        f"• **Request ID:** `{req_id}`\n"
+                        f"• **Utility:** {req.get('utility', 'Electricity')}\n"
+                        f"• **New Status:** **Completed / Resolved**\n"
+                        f"• **Lead Technician:** {req.get('technician_name', 'Rajesh Kumar')}\n"
+                        f"• **Resolution Time:** {now_str}\n\n"
+                        f"The ticket has been resolved and closed in Atlas. This update is immediately synchronized across the Employee Dashboard and AI Telemetry summary."
+                    ),
+                    "intent": "OPERATIONS_REQUEST_RESOLVED",
+                    "citations": [{"document_id": "CRM", "document_name": "MongoDB service_requests", "page_number": 1, "text_snippet": f"Updated {req_id} status to Completed", "confidence": 1.0, "scope": "internal"}],
+                    "cards": [{
+                        "type": "DATA_TABLE",
+                        "title": f"Resolved Service Request ({req_id})",
+                        "total_count": 1,
+                        "showing_count": 1,
+                        "filter_summary": "Status: Completed",
+                        "rows": [{
+                            "id": req_id,
+                            "utility": req.get("utility", "Electricity"),
+                            "status": "Completed",
+                            "priority": req.get("priority", "Medium"),
+                            "location": req.get("service_location", "Municipal Ward"),
+                            "assignee": req.get("technician_name", "Rajesh Kumar"),
+                            "description": req.get("description", "Work completed")
+                        }]
+                    }],
+                    "action_buttons": [
+                        {"text": "Show Tickets Awaiting Acceptance", "action": "SEND_MESSAGE", "target": "Show tickets awaiting acceptance"},
+                        {"text": "List All Resolved Cases", "action": "SEND_MESSAGE", "target": "List all successfully resolved cases"}
+                    ],
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+            if "in progress" in lower or "dispatch" in lower:
+                db.service_requests.update_one(
+                    {"request_id": req_id},
+                    {"$set": {
+                        "status": "In Progress",
+                        "technician_status": "Arrived at Site",
+                        "updated_at": now_str
+                    }}
+                )
+                cls.log_audit(user_id, role, "OPERATIONS_IN_PROGRESS_CHATBOT", req_id, "Marked In Progress via Chatbot", "SUCCESS")
+                return {
+                    "reply": (
+                        f"🚀 **Service Request {req_id} Dispatched & In Progress!**\n\n"
+                        f"• **Request ID:** `{req_id}`\n"
+                        f"• **Status:** **In Progress**\n"
+                        f"• **Crew Status:** Arrived at Site\n"
+                        f"• **Lead Technician:** {req.get('technician_name', 'Rajesh Kumar')}\n"
+                        f"• **Location:** {req.get('service_location', 'N/A')}\n\n"
+                        f"Field crew has been dispatched on-site. Telemetry is active."
+                    ),
+                    "intent": "OPERATIONS_REQUEST_IN_PROGRESS",
+                    "citations": [{"document_id": "CRM", "document_name": "MongoDB service_requests", "page_number": 1, "text_snippet": f"Updated {req_id} status to In Progress", "confidence": 1.0, "scope": "internal"}],
+                    "cards": [{
+                        "type": "DATA_TABLE",
+                        "title": f"In-Progress Service Request ({req_id})",
+                        "total_count": 1,
+                        "showing_count": 1,
+                        "filter_summary": "Status: In Progress",
+                        "rows": [{
+                            "id": req_id,
+                            "utility": req.get("utility", "Electricity"),
+                            "status": "In Progress",
+                            "priority": req.get("priority", "Medium"),
+                            "location": req.get("service_location", "Municipal Ward"),
+                            "assignee": req.get("technician_name", "Rajesh Kumar"),
+                            "description": req.get("description", "Crew dispatched")
+                        }]
+                    }],
+                    "action_buttons": [
+                        {"text": f"Mark Completed: {req_id}", "action": "SEND_MESSAGE", "target": f"Mark {req_id} as completed"},
+                        {"text": "Show All Assigned Cases", "action": "SEND_MESSAGE", "target": "What are the currently assigned cases?"}
+                    ],
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+            # Assign / Accept
+            assign_match = re.search(r'(?:to|assign(?:ed)?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)', query)
+            tech_candidate = assign_match.group(1).strip() if assign_match and not any(k in assign_match.group(1).lower() for k in ["request", "ticket", "in progress", "resolved", "completed"]) else None
+
+            target_tech = tech_candidate or req.get("technician_name") or "Rajesh Kumar"
+            full_tech_name = target_tech
+            tech_phone = "+91 98480 22319"
+            if "rajesh" in target_tech.lower():
+                full_tech_name = "Rajesh Kumar (Lead Line Technician)"
+                tech_phone = "+91 98480 22319"
+            elif "suresh" in target_tech.lower():
+                full_tech_name = "Suresh Rao (Water Pipeline Specialist)"
+                tech_phone = "+91 98480 33412"
+            elif "anil" in target_tech.lower():
+                full_tech_name = "Anil Sharma (Gas Infrastructure Lead)"
+                tech_phone = "+91 98480 44521"
+
+            db.service_requests.update_one(
+                {"request_id": req_id},
+                {"$set": {
+                    "status": "Assigned",
+                    "technician_name": full_tech_name,
+                    "technician_phone": tech_phone,
+                    "technician_status": "En Route",
+                    "updated_at": now_str
+                }}
+            )
+            cls.log_audit(user_id, role, "OPERATIONS_ACCEPT_ASSIGN_CHATBOT", req_id, f"Accepted and assigned to {full_tech_name}", "SUCCESS")
+            return {
+                "reply": (
+                    f"✅ **Service Request {req_id} Accepted & Technician Assigned!**\n\n"
+                    f"• **Request ID:** `{req_id}`\n"
+                    f"• **Application Type:** {req.get('request_type', 'Service Application')}\n"
+                    f"• **Utility:** {req.get('utility', 'Electricity')}\n"
+                    f"• **Status:** **Assigned** (Transitioned from *Submitted*)\n"
+                    f"• **Assigned Field Technician:** **{full_tech_name}**\n"
+                    f"• **Contact:** `{tech_phone}`\n"
+                    f"• **Scheduled Window:** Immediate Dispatch (En Route)\n"
+                    f"• **Premises Location:** {req.get('service_location', 'Municipal Ward')}\n\n"
+                    f"Work order created. This ticket has moved out of 'Awaiting Acceptance' into the 'Assigned' queue in real-time."
+                ),
+                "intent": "OPERATIONS_REQUEST_ACCEPTED",
+                "citations": [{"document_id": "CRM", "document_name": "MongoDB service_requests", "page_number": 1, "text_snippet": f"Updated {req_id} status to Assigned, Technician: {full_tech_name}", "confidence": 1.0, "scope": "internal"}],
+                "cards": [{
+                    "type": "DATA_TABLE",
+                    "title": f"Assigned Work Order ({req_id})",
+                    "total_count": 1,
+                    "showing_count": 1,
+                    "filter_summary": "Status: Assigned",
+                    "rows": [{
+                        "id": req_id,
+                        "utility": req.get("utility", "Electricity"),
+                        "status": "Assigned",
+                        "priority": req.get("priority", "Medium"),
+                        "location": req.get("service_location", "Municipal Ward"),
+                        "assignee": full_tech_name,
+                        "description": req.get("description", "Work order assigned")
+                    }]
+                }],
+                "action_buttons": [
+                    {"text": f"Mark In Progress: {req_id}", "action": "SEND_MESSAGE", "target": f"Mark {req_id} as In Progress"},
+                    {"text": f"Mark Completed: {req_id}", "action": "SEND_MESSAGE", "target": f"Mark {req_id} as Completed"},
+                    {"text": "What are the currently assigned cases?", "action": "SEND_MESSAGE", "target": "What are the currently assigned cases?"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        # ---------------------------------------------------------
+        # Case B: Complaint Actions (Accept / Resolve)
+        # ---------------------------------------------------------
+        if cmp_match:
+            cmp_id = cmp_match.group(1).upper()
+            cmp_doc = db.complaints.find_one({"complaint_id": cmp_id})
+            if not cmp_doc:
+                return {
+                    "reply": f"❌ Complaint **{cmp_id}** was not found in the database.",
+                    "intent": "EMPLOYEE_ACTION_NOT_FOUND",
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+            if "resolve" in lower or "close" in lower or "completed" in lower:
+                db.complaints.update_one(
+                    {"complaint_id": cmp_id},
+                    {"$set": {
+                        "status": "Resolved",
+                        "updated_at": now_str,
+                        "resolution_notes": "Grievance resolved and verified with consumer by regional operations."
+                    }}
+                )
+                cls.log_audit(user_id, role, "OPERATIONS_RESOLVE_COMPLAINT_CHATBOT", cmp_id, "Resolved via Chatbot", "SUCCESS")
+                return {
+                    "reply": (
+                        f"✅ **Complaint {cmp_id} Successfully Resolved!**\n\n"
+                        f"• **Complaint ID:** `{cmp_id}`\n"
+                        f"• **Category:** {cmp_doc.get('category', 'Billing Dispute')}\n"
+                        f"• **Status:** **Resolved**\n"
+                        f"• **Resolution Time:** {now_str}\n\n"
+                        f"Grievance closed with SLA compliance."
+                    ),
+                    "intent": "OPERATIONS_COMPLAINT_RESOLVED",
+                    "citations": [{"document_id": "CMS", "document_name": "MongoDB complaints", "page_number": 1, "text_snippet": f"Updated {cmp_id} status to Resolved", "confidence": 1.0, "scope": "internal"}],
+                    "cards": [{
+                        "type": "DATA_TABLE",
+                        "title": f"Resolved Grievance ({cmp_id})",
+                        "total_count": 1,
+                        "showing_count": 1,
+                        "filter_summary": "Status: Resolved",
+                        "rows": [{
+                            "id": cmp_id,
+                            "utility": cmp_doc.get("utility", "Electricity"),
+                            "status": "Resolved",
+                            "priority": cmp_doc.get("priority", "Medium"),
+                            "location": cmp_doc.get("service_location", "Municipal Ward"),
+                            "assignee": cmp_doc.get("assigned_officer", "Priya Singh"),
+                            "description": cmp_doc.get("description", "Resolved")
+                        }]
+                    }],
+                    "action_buttons": [
+                        {"text": "Show All Pending Complaints", "action": "SEND_MESSAGE", "target": "Show all pending complaints"},
+                        {"text": "List All Complaints", "action": "SEND_MESSAGE", "target": "Please list all complaints"}
+                    ],
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+            if "accept" in lower or "investigate" in lower or "assign" in lower:
+                officer = "Priya Singh (Chief Vigilance Officer)"
+                db.complaints.update_one(
+                    {"complaint_id": cmp_id},
+                    {"$set": {
+                        "status": "Under Investigation",
+                        "assigned_officer": officer,
+                        "updated_at": now_str
+                    }}
+                )
+                cls.log_audit(user_id, role, "OPERATIONS_ACCEPT_COMPLAINT_CHATBOT", cmp_id, f"Accepted complaint, assigned {officer}", "SUCCESS")
+                return {
+                    "reply": (
+                        f"🛡️ **Complaint {cmp_id} Accepted & Under Investigation!**\n\n"
+                        f"• **Complaint ID:** `{cmp_id}`\n"
+                        f"• **Category:** {cmp_doc.get('category', 'Billing Dispute')}\n"
+                        f"• **Status:** **Under Investigation** (Transitioned from *Submitted*)\n"
+                        f"• **Assigned Officer:** **{officer}**\n"
+                        f"• **Target SLA:** 4.5 operational hours\n\n"
+                        f"Grievance investigation initiated."
+                    ),
+                    "intent": "OPERATIONS_COMPLAINT_ACCEPTED",
+                    "citations": [{"document_id": "CMS", "document_name": "MongoDB complaints", "page_number": 1, "text_snippet": f"Updated {cmp_id} status to Under Investigation", "confidence": 1.0, "scope": "internal"}],
+                    "cards": [{
+                        "type": "DATA_TABLE",
+                        "title": f"Investigation Work Order ({cmp_id})",
+                        "total_count": 1,
+                        "showing_count": 1,
+                        "filter_summary": "Status: Under Investigation",
+                        "rows": [{
+                            "id": cmp_id,
+                            "utility": cmp_doc.get("utility", "Electricity"),
+                            "status": "Under Investigation",
+                            "priority": cmp_doc.get("priority", "Medium"),
+                            "location": cmp_doc.get("service_location", "Municipal Ward"),
+                            "assignee": officer,
+                            "description": cmp_doc.get("description", "Under investigation")
+                        }]
+                    }],
+                    "action_buttons": [
+                        {"text": f"Resolve Complaint: {cmp_id}", "action": "SEND_MESSAGE", "target": f"Resolve complaint {cmp_id}"},
+                        {"text": "Show All Pending Complaints", "action": "SEND_MESSAGE", "target": "Show all pending complaints"}
+                    ],
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+        # ---------------------------------------------------------
+        # Case C: SCADA Outage / Incident Actions (Resolve Incident)
+        # ---------------------------------------------------------
+        if inc_match:
+            inc_id = inc_match.group(1).upper()
+            inc_doc = db.operational_logs.find_one({"$or": [{"log_id": inc_id}, {"incident_id": inc_id}]})
+            if not inc_doc:
+                return {
+                    "reply": f"❌ Operational incident **{inc_id}** was not found in the SCADA telemetry log.",
+                    "intent": "EMPLOYEE_ACTION_NOT_FOUND",
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+            if "resolve" in lower or "complete" in lower or "close" in lower or "repaired" in lower:
+                db.operational_logs.update_one(
+                    {"$or": [{"log_id": inc_id}, {"incident_id": inc_id}]},
+                    {"$set": {
+                        "status": "Resolved",
+                        "updated_at": now_str
+                    }}
+                )
+                cls.log_audit(user_id, role, "OPERATIONS_RESOLVE_INCIDENT_CHATBOT", inc_id, "Resolved incident via Chatbot", "SUCCESS")
+                return {
+                    "reply": (
+                        f"✅ **Incident {inc_id} Marked Resolved!**\n\n"
+                        f"• **Incident ID:** `{inc_id}`\n"
+                        f"• **Utility:** {inc_doc.get('utility', 'Electricity')}\n"
+                        f"• **Ward / Area:** {inc_doc.get('affected_area', 'Metropolitan Ward')}\n"
+                        f"• **Status:** **Resolved**\n"
+                        f"• **Clearance Time:** {now_str}\n\n"
+                        f"Feeder segment re-energized following safety lockouts inspection. SCADA telemetry updated."
+                    ),
+                    "intent": "OPERATIONS_INCIDENT_RESOLVED",
+                    "citations": [{"document_id": "OPS_LOGS", "document_name": "MongoDB operational_logs", "page_number": 1, "text_snippet": f"Updated incident {inc_id} status to Resolved", "confidence": 1.0, "scope": "internal"}],
+                    "action_buttons": [
+                        {"text": "Show Critical Incidents", "action": "SEND_MESSAGE", "target": "Show critical incidents"},
+                        {"text": "Summarize Today's Operations", "action": "SEND_MESSAGE", "target": "Summarize today's operations"}
+                    ],
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+        return None
+
+    @classmethod
+    def handle_conversational_doc_ingest(cls, query: str, lower: str, user_id: str, role: str, start_time: float) -> Optional[Dict[str, Any]]:
+        # 1. Cancellation check
+        if any(k in lower for k in ["cancel", "abort", "exit", "stop", "restart", "nevermind"]):
+            if user_id in cls.active_admin_ingest_flows:
+                del cls.active_admin_ingest_flows[user_id]
+            cls.log_audit(user_id, role, "CANCEL_DOC_INGEST_FLOW", "chatbot", "Cancelled document ingest flow", "CANCELLED")
+            return {
+                "reply": "❌ Document ingestion cancelled. How else can I assist with system administration?",
+                "intent": "DOC_INGEST_CANCELLED",
+                "citations": [],
+                "cards": [],
+                "action_buttons": [
+                    {"text": "List All Documents", "action": "SEND_MESSAGE", "target": "List all knowledge base documents"},
+                    {"text": "Ingestion Status", "action": "SEND_MESSAGE", "target": "Ingestion status"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        # RBAC Check
+        if role != "Administrator":
+            cls.log_audit(user_id, role, "DOC_INGEST_RBAC_DENIED", "knowledge_base", query, "DENIED")
+            return {
+                "reply": (
+                    "🔒 **Access Restricted by RBAC**:\n\n"
+                    "Uploading and ingesting documents into the Knowledge Vector Store is restricted to **System Administrators**.\n\n"
+                    "Please switch to the Administrator persona (Amit Kumar) to upload or ingest official documentation."
+                ),
+                "intent": "RBAC_RESTRICTED",
+                "citations": [],
+                "cards": [],
+                "action_buttons": [
+                    {"text": "How to apply for a service", "action": "SEND_MESSAGE", "target": "How to apply for a service"}
+                ],
+                "security_alert": True,
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        flow = cls.active_admin_ingest_flows.get(user_id)
+        if not flow:
+            flow = {"step": "COLLECT_TITLE", "data": {}}
+            cls.active_admin_ingest_flows[user_id] = flow
+
+            # Pre-extraction if user entered inline command like:
+            # "Ingest document: Title: 11kV Feeder SOP, Utility: Electricity, Scope: internal, Content: Safety protocols..."
+            title_m = re.search(r'title:\s*([^,\n]+)', query, re.IGNORECASE)
+            util_m = re.search(r'utility:\s*([^,\n]+)', query, re.IGNORECASE)
+            scope_m = re.search(r'scope:\s*([^,\n]+)', query, re.IGNORECASE)
+            content_m = re.search(r'content:\s*(.+)$', query, re.IGNORECASE | re.DOTALL)
+
+            if title_m: flow["data"]["title"] = title_m.group(1).strip()
+            if util_m: flow["data"]["utility"] = util_m.group(1).strip().title()
+            if scope_m: flow["data"]["scope"] = scope_m.group(1).strip().lower()
+            if content_m: flow["data"]["content"] = content_m.group(1).strip()
+        else:
+            current_step = flow.get("step")
+            if current_step == "COLLECT_TITLE":
+                flow["data"]["title"] = query.strip()
+            elif current_step == "COLLECT_UTILITY":
+                if any(k in lower for k in ["electricity", "power"]): flow["data"]["utility"] = "Electricity"
+                elif "water" in lower: flow["data"]["utility"] = "Water"
+                elif "gas" in lower: flow["data"]["utility"] = "Gas"
+                elif "telecom" in lower: flow["data"]["utility"] = "Telecom"
+                elif "waste" in lower: flow["data"]["utility"] = "Solid Waste"
+                else: flow["data"]["utility"] = query.title()
+            elif current_step == "COLLECT_SCOPE":
+                if "internal" in lower or "employee" in lower: flow["data"]["scope"] = "internal"
+                elif "admin" in lower: flow["data"]["scope"] = "admin-only"
+                else: flow["data"]["scope"] = "public"
+            elif current_step == "COLLECT_CONTENT":
+                flow["data"]["content"] = query.strip()
+            elif current_step == "CONFIRMATION":
+                if any(k in lower for k in ["confirm", "yes", "ingest", "submit", "proceed"]):
+                    d = flow["data"]
+                    from app.rag.vector_store import KnowledgeVectorStore
+                    vector_store = KnowledgeVectorStore.get_instance()
+                    doc_id = f"DOC_ING_{int(time.time())}"
+                    title = d.get("title", f"Document {doc_id}")
+                    content = d.get("content", "Utility operating procedure.")
+                    scope = d.get("scope", "public")
+                    utility = d.get("utility", "Electricity")
+
+                    doc_entry = {
+                        "document_id": doc_id,
+                        "title": title,
+                        "content": content,
+                        "scope": scope,
+                        "utility": utility,
+                        "version": "2026.1",
+                        "uploaded_by": user_id
+                    }
+                    vector_store.add_document(doc_entry)
+                    cls.log_audit(user_id, role, "INGEST_KNOWLEDGE_DOC_CHATBOT", doc_id, f"Ingested {title} ({scope}) via Chatbot", "SUCCESS")
+                    del cls.active_admin_ingest_flows[user_id]
+
+                    total_chunks = len([c for c in vector_store.chunks if c.get("document_id") == doc_id]) or 1
+
+                    return {
+                        "reply": (
+                            f"✅ **Knowledge Document Ingested & Indexed Successfully!**\n\n"
+                            f"• **Document ID:** `{doc_id}`\n"
+                            f"• **Title:** **{title}**\n"
+                            f"• **Utility Domain:** {utility}\n"
+                            f"• **RBAC Visibility Scope:** `{scope}`\n"
+                            f"• **Vector Chunks Generated:** **{total_chunks} chunk(s)**\n"
+                            f"• **Indexing Engine:** BM25 Vector Store & In-Memory ChromaDB\n\n"
+                            f"The document has been chunked and indexed into the vector store. It is now immediately searchable across all grounded RAG chat queries!"
+                        ),
+                        "intent": "DOC_INGESTED_SUCCESSFULLY",
+                        "citations": [{
+                            "document_id": doc_id,
+                            "document_name": title,
+                            "page_number": 1,
+                            "text_snippet": content[:200],
+                            "confidence": 1.0,
+                            "scope": scope
+                        }],
+                        "action_buttons": [
+                            {"text": f"Search Knowledge: {title[:20]}", "action": "SEND_MESSAGE", "target": f"What does {title} say?"},
+                            {"text": "List All Documents", "action": "SEND_MESSAGE", "target": "List all knowledge base documents"},
+                            {"text": "Ingest Another Document", "action": "SEND_MESSAGE", "target": "Ingest a new document"}
+                        ],
+                        "confidence": 1.0,
+                        "latency_ms": int((time.time() - start_time) * 1000)
+                    }
+                else:
+                    return {
+                        "reply": "Please reply **Confirm** to index this document into the vector store, or **Cancel** to abort.",
+                        "intent": "DOC_INGEST_CONFIRMATION",
+                        "action_buttons": [
+                            {"text": "✅ Confirm & Ingest", "action": "SEND_MESSAGE", "target": "Confirm"},
+                            {"text": "❌ Cancel", "action": "SEND_MESSAGE", "target": "Cancel"}
+                        ],
+                        "confidence": 1.0,
+                        "latency_ms": int((time.time() - start_time) * 1000)
+                    }
+
+        # Step progression
+        d = flow["data"]
+        if "title" not in d:
+            flow["step"] = "COLLECT_TITLE"
+            return {
+                "reply": (
+                    "### 📄 Guided Knowledge Base Ingestion (Admin)\n\n"
+                    "I will guide you step-by-step through ingesting official SOPs and circulars into the Knowledge Vector Store.\n\n"
+                    "**Step 1 of 4: Document Title**\n"
+                    "What is the official title of this document (e.g. `11kV Substation Maintenance Protocol.pdf`)?"
+                ),
+                "intent": "DOC_INGEST_COLLECT_TITLE",
+                "action_buttons": [
+                    {"text": "11kV Feeder Safety SOP.pdf", "action": "SEND_MESSAGE", "target": "11kV Feeder Safety SOP.pdf"},
+                    {"text": "Water Supply Pipeline SOP.pdf", "action": "SEND_MESSAGE", "target": "Water Supply Pipeline SOP.pdf"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        if "utility" not in d:
+            flow["step"] = "COLLECT_UTILITY"
+            return {
+                "reply": (
+                    f"Document Title: **{d['title']}**\n\n"
+                    "**Step 2 of 4: Utility Domain**\n"
+                    "Which utility domain does this document cover?\n"
+                    "• **Electricity**\n"
+                    "• **Water**\n"
+                    "• **Gas**\n"
+                    "• **Telecom**\n"
+                    "• **Solid Waste**"
+                ),
+                "intent": "DOC_INGEST_COLLECT_UTILITY",
+                "action_buttons": [
+                    {"text": "Electricity", "action": "SEND_MESSAGE", "target": "Electricity"},
+                    {"text": "Water", "action": "SEND_MESSAGE", "target": "Water"},
+                    {"text": "Gas", "action": "SEND_MESSAGE", "target": "Gas"},
+                    {"text": "Telecom", "action": "SEND_MESSAGE", "target": "Telecom"},
+                    {"text": "Solid Waste", "action": "SEND_MESSAGE", "target": "Solid Waste"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        if "scope" not in d:
+            flow["step"] = "COLLECT_SCOPE"
+            return {
+                "reply": (
+                    f"Utility Domain: **{d['utility']}**\n\n"
+                    "**Step 3 of 4: RBAC Visibility Scope**\n"
+                    "Select who can access and query this document:\n"
+                    "• **Public** — All Citizens and Customers\n"
+                    "• **Internal** — Utility Staff and Employees only\n"
+                    "• **Admin-only** — System Administrators only"
+                ),
+                "intent": "DOC_INGEST_COLLECT_SCOPE",
+                "action_buttons": [
+                    {"text": "Public (Citizens)", "action": "SEND_MESSAGE", "target": "Public"},
+                    {"text": "Internal (Staff)", "action": "SEND_MESSAGE", "target": "Internal"},
+                    {"text": "Admin-Only", "action": "SEND_MESSAGE", "target": "Admin-only"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        if "content" not in d:
+            flow["step"] = "COLLECT_CONTENT"
+            return {
+                "reply": (
+                    f"Visibility Scope: **{d['scope']}**\n\n"
+                    "**Step 4 of 4: Document / SOP Text Content**\n"
+                    "Please paste the text content, operating guidelines, or protocol clauses to chunk and index into the vector store:"
+                ),
+                "intent": "DOC_INGEST_COLLECT_CONTENT",
+                "action_buttons": [],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        # Confirmation summary
+        flow["step"] = "CONFIRMATION"
+        return {
+            "reply": (
+                "### 📋 Document Ingestion Summary\n"
+                "Please review the document metadata before vector indexing:\n\n"
+                f"• **Title:** **{d['title']}**\n"
+                f"• **Utility Domain:** {d['utility']}\n"
+                f"• **Visibility Scope:** `{d['scope']}`\n"
+                f"• **Content Length:** {len(d['content'])} characters\n\n"
+                "Reply **Confirm** to index into the Knowledge Vector Store, or **Cancel** to abort."
+            ),
+            "intent": "DOC_INGEST_CONFIRMATION",
+            "action_buttons": [
+                {"text": "✅ Confirm & Ingest", "action": "SEND_MESSAGE", "target": "Confirm"},
+                {"text": "❌ Cancel", "action": "SEND_MESSAGE", "target": "Cancel"}
+            ],
+            "confidence": 1.0,
+            "latency_ms": int((time.time() - start_time) * 1000)
+        }
+
+    @classmethod
     def route_and_execute(cls, query: str, user_id: str, role: str) -> Dict[str, Any]:
         start_time = time.time()
         trimmed = query.strip()
@@ -413,6 +1378,112 @@ class AgentQueryRouter:
             flow_res = cls.handle_conversational_grievance(trimmed, lower, user_id, role, start_time)
             if flow_res:
                 return flow_res
+
+        # -------------------------------------------------------------
+        # 2. CONVERSATIONAL SERVICE REQUEST APPLICATION FLOW (Customer: New Connection, Name Transfer, Temp Disconnect, etc.)
+        # -------------------------------------------------------------
+        is_sr_intent = any(k in lower for k in [
+            "new connection", "add a new connection", "add connection", "apply for a new connection",
+            "apply for connection", "apply for service", "new service request", "name ownership transfer",
+            "ownership transfer", "name transfer", "transfer ownership", "change name on connection",
+            "temporary disconnection", "temporary disconnect", "disconnect temporarily", "pause connection",
+            "load change", "tariff upgrade", "change load", "increase load", "meter inspection",
+            "test meter", "meter testing"
+        ])
+        if (user_id in cls.active_service_request_flows or is_sr_intent) and "how to" not in lower:
+            flow_res = cls.handle_conversational_service_request(trimmed, lower, user_id, role, start_time)
+            if flow_res:
+                return flow_res
+
+        # -------------------------------------------------------------
+        # 3. CONVERSATIONAL DOCUMENT INGESTION FLOW (Admin: SOPs, Circulars, Regulations)
+        # -------------------------------------------------------------
+        is_ingest_intent = any(k in lower for k in [
+            "ingest document", "upload document", "ingest a document", "ingest sop", "upload sop",
+            "add knowledge document", "add document to knowledge base", "index document"
+        ])
+        if (user_id in cls.active_admin_ingest_flows or is_ingest_intent) and "how to" not in lower:
+            flow_res = cls.handle_conversational_doc_ingest(trimmed, lower, user_id, role, start_time)
+            if flow_res:
+                return flow_res
+
+        # -------------------------------------------------------------
+        # 4. EMPLOYEE OPERATIONAL ACTIONS (Accept Request, Assign Technician, Mark In Progress, Resolve)
+        # -------------------------------------------------------------
+        emp_res = cls.handle_employee_action(trimmed, lower, user_id, role, start_time)
+        if emp_res:
+            return emp_res
+
+        # -------------------------------------------------------------
+        # 5. ADMIN KNOWLEDGE MANAGEMENT (List Documents, Delete Document)
+        # -------------------------------------------------------------
+        if role == "Administrator":
+            if (("document" in lower or "docs" in lower or "sop" in lower) and any(k in lower for k in ["list", "show", "all", "what are", "view"]) or any(k in lower for k in ["list all documents", "list documents", "show all documents", "show knowledge base documents", "knowledge documents"])) and "how to" not in lower:
+                from app.rag.vector_store import KnowledgeVectorStore
+                vs = KnowledgeVectorStore.get_instance()
+                doc_map = {}
+                for c in vs.chunks:
+                    did = c.get("document_id")
+                    if did not in doc_map:
+                        doc_map[did] = {
+                            "id": did,
+                            "title": c.get("document_name"),
+                            "scope": c.get("scope"),
+                            "utility": c.get("utility"),
+                            "chunks": 0
+                        }
+                    doc_map[did]["chunks"] += 1
+
+                rows = list(doc_map.values())
+                lines = [
+                    f"### 📚 Knowledge Base Documents ({len(rows)} Registered)\n",
+                    "Here are the active documents indexed into the BM25 vector store:\n"
+                ]
+                for r in rows:
+                    lines.append(f"• **{r['title']}** (`{r['id']}`) — Scope: `{r['scope']}` | Utility: {r['utility']} | Chunks: {r['chunks']}")
+                lines.append("\nTo ingest a new document, say **'Ingest document'** or use the paperclip upload icon.")
+
+                return {
+                    "reply": "\n".join(lines),
+                    "intent": "ADMIN_LIST_DOCUMENTS",
+                    "citations": [{"document_id": "KB_INDEX", "document_name": "Knowledge Vector Store Index", "page_number": 1, "text_snippet": f"Total active documents: {len(rows)}", "confidence": 1.0, "scope": "admin-only"}],
+                    "cards": [{
+                        "type": "DATA_TABLE",
+                        "title": "Knowledge Base Documents",
+                        "total_count": len(rows),
+                        "showing_count": len(rows),
+                        "filter_summary": "All Registered SOPs",
+                        "rows": [
+                            {"id": r["id"], "utility": r["utility"], "status": "Indexed", "priority": r["scope"], "location": "Vector Store", "assignee": f"{r['chunks']} chunks", "description": r["title"]}
+                            for r in rows
+                        ]
+                    }],
+                    "action_buttons": [
+                        {"text": "Ingest New Document", "action": "SEND_MESSAGE", "target": "Ingest document"},
+                        {"text": "Ingestion Status", "action": "SEND_MESSAGE", "target": "Ingestion status"}
+                    ],
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+            del_match = re.search(r'\bdelete\s+document\s+([A-Za-z0-9_\-]+)\b', trimmed, re.IGNORECASE)
+            if del_match:
+                target_doc_id = del_match.group(1)
+                from app.rag.vector_store import KnowledgeVectorStore
+                vs = KnowledgeVectorStore.get_instance()
+                vs.delete_document(target_doc_id)
+                cls.log_audit(user_id, role, "DELETE_KNOWLEDGE_DOC_CHATBOT", target_doc_id, "Deleted document via Chatbot", "SUCCESS")
+                return {
+                    "reply": f"✅ Document **{target_doc_id}** has been removed from the Knowledge Vector Store and database.",
+                    "intent": "ADMIN_DOCUMENT_DELETED",
+                    "citations": [],
+                    "cards": [],
+                    "action_buttons": [
+                        {"text": "List All Documents", "action": "SEND_MESSAGE", "target": "List all knowledge base documents"}
+                    ],
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
 
         # -------------------------------------------------------------
         # 2. DIRECT TICKET LOOKUPS (SR / CMP) - PRIORITIZED OVER GENERIC INTENTS

@@ -33,7 +33,7 @@ export interface Citation {
   page_number: number;
   text_snippet: string;
   confidence: number;
-  scope: 'public' | 'internal' | 'crm' | 'cms';
+  scope: string;
 }
 
 export interface ChatMessage {
@@ -44,7 +44,7 @@ export interface ChatMessage {
   intent?: string;
   citations?: Citation[];
   cards?: any[];
-  action_buttons?: { text: string; action: string }[];
+  action_buttons?: { text: string; action: string; target?: string }[];
   security_alert?: boolean;
   confidence?: number;
   latency_ms?: number;
