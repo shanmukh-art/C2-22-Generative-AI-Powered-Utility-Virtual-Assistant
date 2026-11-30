@@ -264,5 +264,18 @@ class DatabaseManager:
             self.db.audit_logs.insert_many(initial_logs)
             print("Seeded baseline audit logs into MongoDB.")
 
+        # 6. Sanitize legacy or corrupted department names
+        try:
+            self.db.service_requests.update_many(
+                {"department": {"$regex": "Apply|Track"}},
+                {"$set": {"department": "Electricity Department", "utility": "Electricity"}}
+            )
+            self.db.complaints.update_many(
+                {"department": {"$regex": "Apply|Track"}},
+                {"$set": {"department": "Electricity Department", "utility": "Electricity"}}
+            )
+        except Exception:
+            pass
+
 def get_database():
     return DatabaseManager.get_db()

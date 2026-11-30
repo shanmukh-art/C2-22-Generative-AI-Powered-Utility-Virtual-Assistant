@@ -55,6 +55,14 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({ onOpenNewRequest }) 
 
   useEffect(() => {
     fetchRequests();
+
+    const handleDataUpdate = () => {
+      fetchRequests();
+    };
+    window.addEventListener('utilityai:data-updated', handleDataUpdate);
+    return () => {
+      window.removeEventListener('utilityai:data-updated', handleDataUpdate);
+    };
   }, [page, utilityFilter, statusFilter, user]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -199,7 +207,7 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({ onOpenNewRequest }) 
                         {getUtilityIcon(req.utility)}
                         <span className="font-semibold text-slate-800">{req.request_type}</span>
                       </div>
-                      <span className="text-[11px] text-blue-600 font-semibold">{req.department || (req.utility + ' Department')}</span>
+                      <span className="text-[11px] text-blue-600 font-semibold">{(!req.department || req.department.includes('Apply') || req.department.includes('Track')) ? `${req.utility || 'Electricity'} Department` : req.department}</span>
                     </td>
                     <td className="py-3 px-4 font-mono text-slate-600">
                       {req.customer_id}

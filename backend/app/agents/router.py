@@ -35,7 +35,7 @@ class AgentQueryRouter:
     def handle_conversational_grievance(cls, query: str, lower: str, user_id: str, role: str, start_time: float) -> Optional[Dict[str, Any]]:
         db = get_database()
         
-        # 1. Cancellation check
+        # 1. Cancellation or Intent Switch check
         if any(k in lower for k in ["cancel", "abort", "exit", "stop", "restart", "nevermind"]):
             if user_id in cls.active_grievance_flows:
                 del cls.active_grievance_flows[user_id]
@@ -52,6 +52,24 @@ class AgentQueryRouter:
                 "confidence": 1.0,
                 "latency_ms": int((time.time() - start_time) * 1000)
             }
+
+        # If user entered an intent for a service request or tracking, abort grievance flow and allow top-level routing
+        is_sr_intent = any(k in lower for k in [
+            "new connection", "add a new connection", "add connection", "apply for a new connection",
+            "apply for connection", "apply for service", "new service request", "name ownership transfer",
+            "ownership transfer", "name transfer", "transfer ownership", "change name on connection",
+            "temporary disconnection", "temporary disconnect", "disconnect temporarily", "pause connection",
+            "load change", "tariff upgrade", "change load", "increase load", "meter inspection",
+            "test meter", "meter testing"
+        ])
+        is_tracking_intent = any(k in lower for k in [
+            "track my request", "track request", "my requests", "request status", "ticket status",
+            "show all pending complaints", "list all complaints", "please list all complaints",
+            "my complaints", "complaint status", "check complaint", "track complaint"
+        ])
+        if (is_sr_intent or is_tracking_intent) and user_id in cls.active_grievance_flows:
+            del cls.active_grievance_flows[user_id]
+            return None
 
         # Retrieve or initialize session
         flow = cls.active_grievance_flows.get(user_id)
@@ -87,12 +105,12 @@ class AgentQueryRouter:
             current_step = flow.get("step")
             
             if current_step == "COLLECT_UTILITY":
-                if any(k in lower for k in ["electricity", "power"]): flow["data"]["utility"] = "Electricity"
-                elif any(k in lower for k in ["water", "sewage"]): flow["data"]["utility"] = "Water"
+                if any(k in lower for k in ["electricity", "power", "electric", "current", "grid"]): flow["data"]["utility"] = "Electricity"
+                elif any(k in lower for k in ["water", "sewage", "pipeline", "drainage", "aqua"]): flow["data"]["utility"] = "Water"
                 elif "gas" in lower: flow["data"]["utility"] = "Gas"
-                elif any(k in lower for k in ["telecom", "broadband", "fiber"]): flow["data"]["utility"] = "Telecom"
-                elif any(k in lower for k in ["waste", "sanitation", "garbage"]): flow["data"]["utility"] = "Solid Waste"
-                else: flow["data"]["utility"] = query.title()
+                elif any(k in lower for k in ["telecom", "broadband", "fiber", "internet", "phone"]): flow["data"]["utility"] = "Telecom"
+                elif any(k in lower for k in ["waste", "sanitation", "garbage", "trash", "cleaning"]): flow["data"]["utility"] = "Solid Waste"
+                else: flow["data"]["utility"] = "Electricity"
 
             elif current_step == "COLLECT_CATEGORY":
                 if "billing" in lower: flow["data"]["category"] = "Billing Dispute"
@@ -141,14 +159,21 @@ class AgentQueryRouter:
                             pass
                     complaint_id = f"CMP{str(next_num).zfill(6)}"
                     today_iso = datetime.now().strftime("%Y-%m-%d")
+                    valid_utilities = ["Electricity", "Water", "Gas", "Telecom", "Solid Waste"]
+                    valid_utilities = ["Electricity", "Water", "Gas", "Telecom", "Solid Waste"]
                     utility = d.get("utility", "Electricity")
+                    if utility not in valid_utilities:
+                        utility = "Electricity"
+                    if utility not in valid_utilities:
+                        utility = "Electricity"
+                    department = f"{utility} Department"
                     
                     doc = {
                         "complaint_id": complaint_id,
                         "customer_id": user_id,
                         "request_id": d.get("request_id") or "SR000001",
                         "utility": utility,
-                        "department": f"{utility} Department",
+                        "department": department,
                         "category": d.get("category", "Billing Dispute"),
                         "description": d.get("description", "Grievance submitted via chatbot"),
                         "status": "Submitted",
@@ -375,7 +400,7 @@ class AgentQueryRouter:
     def handle_conversational_service_request(cls, query: str, lower: str, user_id: str, role: str, start_time: float) -> Optional[Dict[str, Any]]:
         db = get_database()
 
-        # 1. Cancellation check
+        # 1. Cancellation or Intent Switch check
         if any(k in lower for k in ["cancel", "abort", "exit", "stop", "restart", "nevermind"]):
             if user_id in cls.active_service_request_flows:
                 del cls.active_service_request_flows[user_id]
@@ -393,6 +418,22 @@ class AgentQueryRouter:
                 "confidence": 1.0,
                 "latency_ms": int((time.time() - start_time) * 1000)
             }
+
+        # If user entered an intent for a grievance or tracking, abort service request flow and allow top-level routing
+        is_grievance_intent = any(k in lower for k in [
+            "lodge grievance", "lodge a grievance", "file a complaint", "file complaint",
+            "lodge complaint", "lodge a complaint", "register complaint", "i want to file a complaint",
+            "i want to lodge a grievance", "lodge a new grievance", "file a new grievance",
+            "report a grievance", "submit a complaint", "i need to complain"
+        ])
+        is_tracking_intent = any(k in lower for k in [
+            "track my request", "track request", "my requests", "request status", "ticket status",
+            "show all pending complaints", "list all complaints", "please list all complaints",
+            "my complaints", "complaint status", "check complaint", "track complaint"
+        ])
+        if (is_grievance_intent or is_tracking_intent) and user_id in cls.active_service_request_flows:
+            del cls.active_service_request_flows[user_id]
+            return None
 
         flow = cls.active_service_request_flows.get(user_id)
         if not flow:
@@ -428,6 +469,18 @@ class AgentQueryRouter:
             elif "low" in lower: flow["data"]["priority"] = "Low"
             elif "medium" in lower: flow["data"]["priority"] = "Medium"
         else:
+            # Check if user clicked a service request category chip to switch type
+            if any(k in lower for k in ["new connection", "add a new connection", "add connection", "apply for a new connection"]):
+                flow["data"]["request_type"] = "New Connection"
+            elif any(k in lower for k in ["name transfer", "ownership transfer", "change name", "ownership"]):
+                flow["data"]["request_type"] = "Name / Ownership Transfer"
+            elif any(k in lower for k in ["temporary disconnection", "temporary disconnect", "disconnect temporarily", "pause connection"]):
+                flow["data"]["request_type"] = "Temporary Disconnection"
+            elif any(k in lower for k in ["load change", "tariff upgrade", "change load", "increase load"]):
+                flow["data"]["request_type"] = "Load Change / Tariff Upgrade"
+            elif any(k in lower for k in ["meter inspection", "meter testing", "test meter", "check meter"]):
+                flow["data"]["request_type"] = "Meter Inspection & Testing"
+
             current_step = flow.get("step")
             if current_step == "COLLECT_REQUEST_TYPE":
                 if any(k in lower for k in ["new connection", "new", "1"]): flow["data"]["request_type"] = "New Connection"
@@ -438,12 +491,12 @@ class AgentQueryRouter:
                 else: flow["data"]["request_type"] = query.strip()
 
             elif current_step == "COLLECT_UTILITY":
-                if any(k in lower for k in ["electricity", "power"]): flow["data"]["utility"] = "Electricity"
-                elif any(k in lower for k in ["water", "sewage"]): flow["data"]["utility"] = "Water"
+                if any(k in lower for k in ["electricity", "power", "electric", "current", "grid"]): flow["data"]["utility"] = "Electricity"
+                elif any(k in lower for k in ["water", "sewage", "pipeline", "drainage", "aqua"]): flow["data"]["utility"] = "Water"
                 elif "gas" in lower: flow["data"]["utility"] = "Gas"
-                elif any(k in lower for k in ["telecom", "broadband", "fiber"]): flow["data"]["utility"] = "Telecom"
-                elif any(k in lower for k in ["waste", "sanitation", "garbage"]): flow["data"]["utility"] = "Solid Waste"
-                else: flow["data"]["utility"] = query.title()
+                elif any(k in lower for k in ["telecom", "broadband", "fiber", "internet", "phone"]): flow["data"]["utility"] = "Telecom"
+                elif any(k in lower for k in ["waste", "sanitation", "garbage", "trash", "cleaning"]): flow["data"]["utility"] = "Solid Waste"
+                else: flow["data"]["utility"] = "Electricity"
 
             elif current_step == "COLLECT_LOCATION":
                 if any(k in lower for k in ["gps", "auto", "detect", "current location"]):
@@ -484,7 +537,13 @@ class AgentQueryRouter:
                             pass
                     request_id = f"SR{str(next_num).zfill(6)}"
                     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    valid_utilities = ["Electricity", "Water", "Gas", "Telecom", "Solid Waste"]
+                    valid_utilities = ["Electricity", "Water", "Gas", "Telecom", "Solid Waste"]
                     utility = d.get("utility", "Electricity")
+                    if utility not in valid_utilities:
+                        utility = "Electricity"
+                    if utility not in valid_utilities:
+                        utility = "Electricity"
                     department = f"{utility} Department"
                     req_type = d.get("request_type", "New Connection")
 
@@ -1155,12 +1214,12 @@ class AgentQueryRouter:
             if current_step == "COLLECT_TITLE":
                 flow["data"]["title"] = query.strip()
             elif current_step == "COLLECT_UTILITY":
-                if any(k in lower for k in ["electricity", "power"]): flow["data"]["utility"] = "Electricity"
-                elif "water" in lower: flow["data"]["utility"] = "Water"
+                if any(k in lower for k in ["electricity", "power", "electric", "current", "grid"]): flow["data"]["utility"] = "Electricity"
+                elif any(k in lower for k in ["water", "sewage", "pipeline", "drainage", "aqua"]): flow["data"]["utility"] = "Water"
                 elif "gas" in lower: flow["data"]["utility"] = "Gas"
-                elif "telecom" in lower: flow["data"]["utility"] = "Telecom"
-                elif "waste" in lower: flow["data"]["utility"] = "Solid Waste"
-                else: flow["data"]["utility"] = query.title()
+                elif any(k in lower for k in ["telecom", "broadband", "fiber", "internet", "phone"]): flow["data"]["utility"] = "Telecom"
+                elif any(k in lower for k in ["waste", "sanitation", "garbage", "trash", "cleaning"]): flow["data"]["utility"] = "Solid Waste"
+                else: flow["data"]["utility"] = "Electricity"
             elif current_step == "COLLECT_SCOPE":
                 if "internal" in lower or "employee" in lower: flow["data"]["scope"] = "internal"
                 elif "admin" in lower: flow["data"]["scope"] = "admin-only"
@@ -1176,7 +1235,10 @@ class AgentQueryRouter:
                     title = d.get("title", f"Document {doc_id}")
                     content = d.get("content", "Utility operating procedure.")
                     scope = d.get("scope", "public")
+                    valid_utilities = ["Electricity", "Water", "Gas", "Telecom", "Solid Waste"]
                     utility = d.get("utility", "Electricity")
+                    if utility not in valid_utilities:
+                        utility = "Electricity"
 
                     doc_entry = {
                         "document_id": doc_id,

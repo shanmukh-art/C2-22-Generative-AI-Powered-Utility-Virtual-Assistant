@@ -53,6 +53,14 @@ export const ComplaintsPage: React.FC<ComplaintsPageProps> = ({ onOpenNewComplai
 
   useEffect(() => {
     fetchComplaints();
+
+    const handleDataUpdate = () => {
+      fetchComplaints();
+    };
+    window.addEventListener('utilityai:data-updated', handleDataUpdate);
+    return () => {
+      window.removeEventListener('utilityai:data-updated', handleDataUpdate);
+    };
   }, [page, categoryFilter, statusFilter, user]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -188,7 +196,7 @@ export const ComplaintsPage: React.FC<ComplaintsPageProps> = ({ onOpenNewComplai
                       <div className="flex items-center space-x-2">
                         <span className="font-semibold text-slate-800">{comp.category}</span>
                         <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-50 text-purple-700 font-semibold border border-purple-200">
-                          {comp.department || (comp.utility ? `${comp.utility} Dept` : 'Electricity Dept')}
+                          {(!comp.department || comp.department.includes('Apply') || comp.department.includes('Track')) ? `${comp.utility || 'Electricity'} Dept` : comp.department}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 truncate max-w-xs">{comp.description}</p>

@@ -26,21 +26,27 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedTrackingId, setSelectedTrackingId] = useState<string | null>(null);
+  const [totalServerRequests, setTotalServerRequests] = useState<number | null>(null);
+  const [totalServerComplaints, setTotalServerComplaints] = useState<number | null>(null);
 
-  const loadData = async () => {
+  const loadData = async (silent = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const [reqRes, compRes] = await Promise.all([
         requestsApi.listRequests({ customer_id: user.user_id, limit: 8 }),
         complaintsApi.listComplaints({ customer_id: user.user_id, limit: 8 })
       ]);
-      setRequests(reqRes.requests || reqRes.records || []);
-      setComplaints(compRes.complaints || compRes.records || []);
+      const fetchedRequests = reqRes.requests || reqRes.records || [];
+      const fetchedComplaints = compRes.complaints || compRes.records || [];
+      setRequests(fetchedRequests);
+      setComplaints(fetchedComplaints);
+      if (typeof reqRes.total === 'number') setTotalServerRequests(reqRes.total);
+      if (typeof compRes.total === 'number') setTotalServerComplaints(compRes.total);
     } catch (err) {
       console.error('Error fetching customer data', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -48,17 +54,56 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     if (user) {
       loadData();
     }
+
+    // Real-time synchronization on any chatbot submission or status change
+    const handleDataUpdate = () => {
+      loadData(true);
+    };
+    window.addEventListener('utilityai:data-updated', handleDataUpdate);
+
+    // Visibility / focus listener: auto-refresh when user clicks back to tab
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        loadData(true);
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+
+    // Fallback polling interval every 8 seconds
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadData(true);
+      }
+    }, 8000);
+
+    return () => {
+      window.removeEventListener('utilityai:data-updated', handleDataUpdate);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      clearInterval(interval);
+    };
   }, [user]);
 
   // Derived KPI Counts
-  const totalReqCount = requests.length;
+  const totalReqCount = totalServerRequests !== null ? Math.max(totalServerRequests, requests.length) : requests.length;
   const activeReqCount = requests.filter(r => r.status !== 'Completed' && r.status !== 'Resolved' && r.status !== 'Rejected').length;
   const resolvedReqCount = requests.filter(r => r.status === 'Completed' || r.status === 'Resolved').length;
-  const openComplaintsCount = complaints.filter(c => c.status !== 'Resolved' && c.status !== 'Closed').length;
+  const openComplaintsCount = totalServerComplaints !== null
+    ? Math.max(totalServerComplaints, complaints.filter(c => c.status !== 'Resolved' && c.status !== 'Closed').length)
+    : complaints.filter(c => c.status !== 'Resolved' && c.status !== 'Closed').length;
 
   const displayRequests = requests.slice(0, 4);
   const displayComplaints = complaints.slice(0, 4);
   const activeTrackingRequest = requests.find(r => (r.technician_status && r.technician_status !== 'Completed') || r.status === 'In Progress');
+
+  const sanitizeDepartment = (dept?: string, utility?: string) => {
+    if (dept && !dept.includes('Apply') && !dept.includes('Track') && !dept.includes('New Connection')) {
+      return dept;
+    }
+    const u = (utility && !utility.includes('Apply') && !utility.includes('Track')) ? utility : 'Electricity';
+    return `${u} Department`;
+  };
 
   const getStatusBadge = (status: string) => {
     const s = (status || '').toLowerCase();
@@ -221,7 +266,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                       <span className="text-xs font-medium text-slate-700">{req.request_type}</span>
                     </div>
                     <span className="text-[11px] text-[#6D28F5] font-semibold block mt-0.5">
-                      {req.department || (req.utility ? `${req.utility} Department` : 'Electricity Department')}
+                      {sanitizeDepartment(req.department, req.utility)}
                     </span>
                   </div>
                   <div className="flex items-center space-x-2">
@@ -271,7 +316,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                       <span className="text-xs font-medium text-slate-700">{comp.category}</span>
                     </div>
                     <span className="text-[11px] text-purple-700 font-semibold block mt-0.5">
-                      {comp.department || (comp.utility ? `${comp.utility} Department` : 'Electricity Department')}
+                      {sanitizeDepartment(comp.department, comp.utility)}
                     </span>
                   </div>
                   <div>

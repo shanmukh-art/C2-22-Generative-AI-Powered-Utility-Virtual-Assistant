@@ -240,6 +240,33 @@ export const ChatPage: React.FC<{ initialQuery?: string }> = ({ initialQuery }) 
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
+
+      // Real-time synchronization: notify active dashboards when ticket/complaint is submitted or modified
+      const mutatingIntents = [
+        'SERVICE_REQUEST_SUBMITTED',
+        'GRIEVANCE_LODGED',
+        'OPERATIONS_REQUEST_ACCEPTED',
+        'OPERATIONS_REQUEST_RESOLVED',
+        'OPERATIONS_REQUEST_IN_PROGRESS',
+        'OPERATIONS_REQUEST_ASSIGNED',
+        'OPERATIONS_COMPLAINT_ACCEPTED',
+        'OPERATIONS_COMPLAINT_RESOLVED',
+        'OPERATIONS_INCIDENT_RESOLVED',
+        'DOC_INGEST_COMPLETE',
+        'DOCUMENT_DELETED'
+      ];
+      const isMutating = mutatingIntents.includes(res.intent) ||
+        (typeof res.intent === 'string' && (
+          res.intent.includes('SUBMITTED') ||
+          res.intent.includes('LODGED') ||
+          res.intent.includes('ACCEPTED') ||
+          res.intent.includes('RESOLVED') ||
+          res.intent.includes('ASSIGNED') ||
+          res.intent.includes('PROGRESS')
+        ));
+      if (isMutating) {
+        window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail: res }));
+      }
     } catch (err: any) {
       setMessages((prev) => [
         ...prev,

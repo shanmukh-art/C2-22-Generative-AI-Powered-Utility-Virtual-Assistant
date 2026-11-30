@@ -22,8 +22,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ onNavigate
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [activeTab, setActiveTab] = useState<'overview' | 'all-logs'>('overview');
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [opsRes, reqRes, statsRes] = await Promise.all([
         operationsApi.getLogs({ limit: 100 }).catch(() => []),
@@ -37,12 +37,38 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ onNavigate
     } catch (err) {
       console.error('Failed to load employee dashboard data:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadData();
+
+    const handleDataUpdate = () => {
+      loadData(true);
+    };
+    window.addEventListener('utilityai:data-updated', handleDataUpdate);
+
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        loadData(true);
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadData(true);
+      }
+    }, 8000);
+
+    return () => {
+      window.removeEventListener('utilityai:data-updated', handleDataUpdate);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      clearInterval(interval);
+    };
   }, [user]);
 
   const handleGenerateSummary = async () => {
@@ -113,7 +139,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ onNavigate
             <span>AI Operations Copilot</span>
           </button>
           <button
-            onClick={loadData}
+            onClick={() => loadData()}
             className="p-2 bg-white hover:bg-slate-50 text-slate-600 rounded-xl border border-slate-200 shadow-sm transition"
             title="Refresh"
           >

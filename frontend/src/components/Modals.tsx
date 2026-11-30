@@ -65,6 +65,7 @@ export const NewRequestModal: React.FC<NewRequestModalProps> = ({ isOpen, onClos
         priority
       });
       onSuccess();
+      window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail: { action: 'CREATE_REQUEST' } }));
       onClose();
     } catch (err: any) {
       const detail = err?.response?.data?.detail || err.message || 'API error';
@@ -293,6 +294,7 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
         priority
       });
       onSuccess();
+      window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail: { action: 'CREATE_REQUEST' } }));
       onClose();
     } catch (err: any) {
       const detail = err?.response?.data?.detail || err.message || 'API error';
@@ -504,6 +506,7 @@ export const IngestDocModal: React.FC<IngestDocModalProps> = ({ isOpen, onClose,
         text_content: textContent
       });
       onSuccess();
+      window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail: { action: 'CREATE_REQUEST' } }));
       onClose();
     } catch (err: any) {
       alert(`Ingestion failed: ${err.message || 'API error'}`);

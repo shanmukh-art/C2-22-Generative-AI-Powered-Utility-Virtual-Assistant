@@ -172,6 +172,7 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
         ]
       };
       setMessages((prev) => [...prev, botSuccess]);
+      window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail: { action: 'DOC_INGEST', res } }));
     } catch (err: any) {
       const botErr: ChatMessage = {
         id: `bot_upl_err_${Date.now() + 1}`,
@@ -295,6 +296,33 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
+
+      // Real-time synchronization: notify active dashboards when ticket/complaint is submitted or modified
+      const mutatingIntents = [
+        'SERVICE_REQUEST_SUBMITTED',
+        'GRIEVANCE_LODGED',
+        'OPERATIONS_REQUEST_ACCEPTED',
+        'OPERATIONS_REQUEST_RESOLVED',
+        'OPERATIONS_REQUEST_IN_PROGRESS',
+        'OPERATIONS_REQUEST_ASSIGNED',
+        'OPERATIONS_COMPLAINT_ACCEPTED',
+        'OPERATIONS_COMPLAINT_RESOLVED',
+        'OPERATIONS_INCIDENT_RESOLVED',
+        'DOC_INGEST_COMPLETE',
+        'DOCUMENT_DELETED'
+      ];
+      const isMutating = mutatingIntents.includes(data.intent) ||
+        (typeof data.intent === 'string' && (
+          data.intent.includes('SUBMITTED') ||
+          data.intent.includes('LODGED') ||
+          data.intent.includes('ACCEPTED') ||
+          data.intent.includes('RESOLVED') ||
+          data.intent.includes('ASSIGNED') ||
+          data.intent.includes('PROGRESS')
+        ));
+      if (isMutating) {
+        window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail: data }));
+      }
     } catch (err: any) {
       const errorMsg: ChatMessage = {
         id: `msg_${Date.now() + 1}`,

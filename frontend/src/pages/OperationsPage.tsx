@@ -103,6 +103,27 @@ export const OperationsPage: React.FC = () => {
   useEffect(() => {
     fetchIntakeData();
     fetchScadaData();
+
+    const handleDataUpdate = () => {
+      fetchIntakeData();
+      fetchScadaData();
+    };
+    window.addEventListener('utilityai:data-updated', handleDataUpdate);
+
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchIntakeData();
+        fetchScadaData();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+
+    return () => {
+      window.removeEventListener('utilityai:data-updated', handleDataUpdate);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+    };
   }, []);
 
   const showToast = (msg: string) => {

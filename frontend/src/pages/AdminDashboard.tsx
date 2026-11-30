@@ -56,6 +56,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     loadData();
+
+    const handleDataUpdate = () => {
+      loadData();
+    };
+    window.addEventListener('utilityai:data-updated', handleDataUpdate);
+    return () => {
+      window.removeEventListener('utilityai:data-updated', handleDataUpdate);
+    };
   }, [user]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
