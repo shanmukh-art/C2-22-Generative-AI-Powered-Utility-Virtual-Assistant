@@ -91,8 +91,19 @@ class KnowledgeVectorStore:
         for term, freq in self.doc_freq.items():
             self.idf[term] = math.log(1 + (N - freq + 0.5) / (freq + 0.5))
 
+    STOPWORDS = {
+        "the", "is", "are", "was", "were", "be", "been", "being", "am",
+        "what", "which", "who", "whom", "whose", "when", "where", "why", "how",
+        "do", "does", "did", "can", "could", "should", "would", "will", "shall",
+        "may", "might", "must", "to", "of", "in", "on", "at", "by", "for", "with",
+        "from", "as", "into", "about", "like", "through", "after", "over", "between",
+        "and", "or", "but", "if", "then", "else", "an", "this", "that", "these",
+        "those", "my", "your", "our", "their", "me", "you", "it", "its", "get", "got"
+    }
+
     def search(self, query: str, role: str = "Customer", top_k: int = 4) -> List[Dict[str, Any]]:
-        query_tokens = self.tokenize(query)
+        raw_tokens = self.tokenize(query)
+        query_tokens = [t for t in raw_tokens if t not in self.STOPWORDS] or raw_tokens
         if not query_tokens or not self.chunks:
             return []
 

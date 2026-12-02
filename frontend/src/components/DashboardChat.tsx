@@ -107,6 +107,7 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
       case 'Customer':
       default:
         return [
+          'Documents required for new connection',
           'Apply for a new connection',
           'Name ownership transfer',
           'Temporary disconnection',

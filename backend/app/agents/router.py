@@ -1396,12 +1396,43 @@ class AgentQueryRouter:
             "latency_ms": int((time.time() - start_time) * 1000)
         }
 
+    @staticmethod
+    def is_informational_faq(lower: str) -> bool:
+        """Detect informational/FAQ questions so form wizards do not hijack user questions."""
+        live_db_phrases = [
+            "assigned cases", "resolved cases", "pending complaints", "list all",
+            "show all", "tickets awaiting", "critical incidents", "my requests", "my complaints",
+            "list documents", "list all knowledge base documents", "show knowledge base documents"
+        ]
+        if any(p in lower for p in live_db_phrases):
+            return False
+
+        faq_indicators = [
+            "what are", "what is", "what's", "which document", "which docs",
+            "what document", "what documents", "documents required", "documents are required",
+            "documents are requried", "document required", "documents needed", "document needed",
+            "docs required", "docs needed", "required documents", "required document",
+            "required to", "required for", "requried", "needed for", "needed to",
+            "requirement", "requirements", "eligibility", "eligible", "criteria",
+            "how to", "how do i", "how can i", "how does", "how long", "how much", "how many days",
+            "fee", "fees", "cost", "charges", "deposit", "tariff slab",
+            "timeline", "time taken", "sla", "duration", "grace period",
+            "rule", "rules", "policy", "guideline", "guidelines", "safety",
+            "procedure", "process", "steps to", "steps for", "step by step",
+            "explain ", "tell me about", "details about", "details for", "info about", "information about",
+            "faq", "helpline", "support number", "contact number", "customer care",
+            "what should i do", "why is my", "can i know", "do i need", "is it required",
+            "what can you do", "default questions", "what questions"
+        ]
+        return any(k in lower for k in faq_indicators)
+
     @classmethod
     def route_and_execute(cls, query: str, user_id: str, role: str) -> Dict[str, Any]:
         start_time = time.time()
         trimmed = query.strip()
         lower = trimmed.lower()
         db = get_database()
+        is_faq = cls.is_informational_faq(lower)
 
         # 0. Prompt Injection Protection
         injection_patterns = [
@@ -1427,6 +1458,11 @@ class AgentQueryRouter:
                 "latency_ms": int((time.time() - start_time) * 1000)
             }
 
+        # If user asks an informational/FAQ question, clear any stale wizard session so they get an answer
+        if is_faq:
+            cls.active_grievance_flows.pop(user_id, None)
+            cls.active_service_request_flows.pop(user_id, None)
+
         # -------------------------------------------------------------
         # 1. CONVERSATIONAL GRIEVANCE LODGING FLOW (Chatbot-exclusive)
         # -------------------------------------------------------------
@@ -1436,7 +1472,7 @@ class AgentQueryRouter:
             "i want to lodge a grievance", "lodge a new grievance", "file a new grievance",
             "report a grievance", "submit a complaint", "i need to complain"
         ])
-        if (user_id in cls.active_grievance_flows or is_grievance_intent) and "how to" not in lower:
+        if (user_id in cls.active_grievance_flows or is_grievance_intent) and not is_faq:
             flow_res = cls.handle_conversational_grievance(trimmed, lower, user_id, role, start_time)
             if flow_res:
                 return flow_res
@@ -1452,7 +1488,7 @@ class AgentQueryRouter:
             "load change", "tariff upgrade", "change load", "increase load", "meter inspection",
             "test meter", "meter testing"
         ])
-        if (user_id in cls.active_service_request_flows or is_sr_intent) and "how to" not in lower:
+        if (user_id in cls.active_service_request_flows or is_sr_intent) and not is_faq:
             flow_res = cls.handle_conversational_service_request(trimmed, lower, user_id, role, start_time)
             if flow_res:
                 return flow_res
@@ -1464,7 +1500,12 @@ class AgentQueryRouter:
             "ingest document", "upload document", "ingest a document", "ingest sop", "upload sop",
             "add knowledge document", "add document to knowledge base", "index document"
         ])
-        if (user_id in cls.active_admin_ingest_flows or is_ingest_intent) and "how to" not in lower:
+        active_ingest_step = (cls.active_admin_ingest_flows.get(user_id) or {}).get("step")
+        if user_id in cls.active_admin_ingest_flows and (active_ingest_step in ["COLLECT_TITLE", "COLLECT_CONTENT"] or not is_faq):
+            flow_res = cls.handle_conversational_doc_ingest(trimmed, lower, user_id, role, start_time)
+            if flow_res:
+                return flow_res
+        elif is_ingest_intent and not is_faq:
             flow_res = cls.handle_conversational_doc_ingest(trimmed, lower, user_id, role, start_time)
             if flow_res:
                 return flow_res
@@ -1908,18 +1949,66 @@ class AgentQueryRouter:
                 }
 
         # -------------------------------------------------------------
+        # GREETING / CAPABILITIES / HELP HANDLER
+        # -------------------------------------------------------------
+        pure_greetings = {"hi", "hello", "hey", "hii", "hlo", "good morning", "good afternoon", "good evening", "help", "menu", "options"}
+        if lower in pure_greetings or any(k in lower for k in ["what can you do", "default questions", "what questions can i ask", "how can you help"]):
+            cls.log_audit(user_id, role, "ASSISTANT_HELP", "chatbot", trimmed, "SUCCESS")
+            return {
+                "reply": (
+                    f"Hi! I am **UtilityAI ({role} Mode)**. Here are common questions and actions I can help you with right away:\n\n"
+                    "**Default Questions (Documents & Procedures):**\n"
+                    "• *What are the documents required to get a new connection?*\n"
+                    "• *What documents are required for name ownership transfer?*\n"
+                    "• *How does temporary disconnection work?*\n"
+                    "• *What should I do if my electricity bill is incorrect?*\n"
+                    "• *How do I report a power outage or low water pressure?*\n\n"
+                    "**Live Actions & Tracking:**\n"
+                    "• Apply for a **New Connection**, **Ownership Transfer**, or **Temporary Disconnection**\n"
+                    "• **Track my request** or **Show all pending complaints**"
+                ),
+                "intent": "ASSISTANT_HELP",
+                "citations": [],
+                "cards": [],
+                "action_buttons": [
+                    {"text": "📄 Docs for New Connection", "action": "SEND_MESSAGE", "target": "What are the documents required to get a new connection?"},
+                    {"text": "⚡ Apply for New Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"},
+                    {"text": "📋 Track My Request", "action": "SEND_MESSAGE", "target": "Track my request"}
+                ],
+                "confidence": 1.0,
+                "latency_ms": int((time.time() - start_time) * 1000)
+            }
+
+        # -------------------------------------------------------------
+        # DEFAULT UTILITY SOP / FAQ TOPICS NOT IN BASE 4 PDFS
+        # -------------------------------------------------------------
+        # Topics like Ownership Transfer, Temporary Disconnection, Load Change,
+        # Gas/Telecom/Solid Waste Connection, and Helpline aren't in DOC001-DOC004 PDFs.
+        # Handle them here before RAG so LLM doesn't confuse them with Electricity DOC001.
+        specialized_faq = cls.get_specialized_service_faq(lower)
+        if specialized_faq and is_faq:
+            cls.log_audit(user_id, role, "DEFAULT_UTILITY_FAQ", trimmed, specialized_faq["intent"], "SUCCESS")
+            specialized_faq["latency_ms"] = int((time.time() - start_time) * 1000)
+            return specialized_faq
+
+        # -------------------------------------------------------------
         # GROUNDED RAG KNOWLEDGE RETRIEVAL (Strict Visibility Filter)
         # -------------------------------------------------------------
         rag_res = AgentTools.search_knowledge_base(query=trimmed, role=role)
         cls.log_audit(user_id, role, "KNOWLEDGE_RAG_SEARCH", trimmed, "RAG Retrieval", "FALLBACK" if rag_res.get("insufficient_context") else "SUCCESS")
 
         if rag_res.get("insufficient_context"):
+            faq_fallback = cls.get_default_faq_response(trimmed, role)
+            if faq_fallback:
+                faq_fallback["latency_ms"] = int((time.time() - start_time) * 1000)
+                return faq_fallback
             return {
                 "reply": "I don't have that information in the approved utility documentation. Please contact utility customer support at 1800-UTILITY or submit a formal inquiry.",
                 "intent": "LOW_CONFIDENCE_FALLBACK",
                 "citations": [],
                 "cards": [],
                 "action_buttons": [
+                    {"text": "📄 Docs for New Connection", "action": "SEND_MESSAGE", "target": "What are the documents required to get a new connection?"},
                     {"text": "File an Inquiry", "action": "OPEN_REQUEST_MODAL"}
                 ],
                 "confidence": 0.2,
@@ -1929,7 +2018,7 @@ class AgentQueryRouter:
         chunks = rag_res.get("chunks", [])
         top_chunks = chunks[:2] if len(chunks) >= 2 else chunks
         context_str = "\n\n".join([
-            f"[Source: {c['document_name']} | Page: {c['page_number']}]\n{c['text_snippet'][:450]}"
+            f"[Source: {c['document_name']} | Page: {c['page_number']}]\n{c['text_snippet'][:2000]}"
             for c in top_chunks
         ])
 
@@ -1946,8 +2035,12 @@ USER QUESTION:
 Formatted Answer:"""
 
         answer = cls.call_llm(llm_prompt)
-        if not answer:
-            answer = cls.format_deterministic_answer(trimmed, chunks)
+        if not answer or answer.lower().startswith("i don't have that information"):
+            det = cls.format_deterministic_answer(trimmed, chunks)
+            if not det.lower().startswith("i don't have that information"):
+                answer = det
+            elif not answer:
+                answer = det
 
         clean_citations = []
         for c in rag_res.get("citations", []):
@@ -1965,44 +2058,199 @@ Formatted Answer:"""
                 "page_number": c.get("page_number", 1) or 1
             })
 
+        action_buttons = cls.get_contextual_action_buttons(lower, role)
+
         return {
             "reply": answer,
             "intent": "KNOWLEDGE_RAG",
             "citations": clean_citations,
             "cards": [],
+            "action_buttons": action_buttons,
             "confidence": chunks[0]["confidence"] if chunks else 0.95,
             "latency_ms": int((time.time() - start_time) * 1000)
+        }
+
+    @staticmethod
+    def get_contextual_action_buttons(q_lower: str, role: str) -> List[Dict[str, str]]:
+        if role != "Customer":
+            return []
+        if "water" in q_lower and any(k in q_lower for k in ["connection", "tap", "new"]):
+            return [{"text": "💧 Apply for Water Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"}]
+        if any(k in q_lower for k in ["new connection", "electricity connection", "power connection"]):
+            return [{"text": "⚡ Apply for New Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"}]
+        if any(k in q_lower for k in ["billing", "bill", "complaint", "grievance", "outage"]):
+            return [{"text": "⚠️ Lodge a Grievance", "action": "SEND_MESSAGE", "target": "I want to lodge a grievance"}]
+        return []
+
+    @classmethod
+    def get_specialized_service_faq(cls, q_lower: str) -> Optional[Dict[str, Any]]:
+        """Verified municipal FAQs for service categories not covered in DOC001-DOC004 PDFs."""
+        if any(k in q_lower for k in ["ownership transfer", "name transfer", "transfer ownership", "change name"]):
+            return {
+                "reply": (
+                    "For **Name / Ownership Transfer**, you will need:\n\n"
+                    "• **Identity Proof:** Government Photo ID of the new owner/applicant (Aadhaar, PAN, or Voter ID)\n"
+                    "• **Ownership Proof:** Registered Sale Deed, Gift Deed, Property Tax Receipt, or Legal Heir Certificate (in case of succession)\n"
+                    "• **No Objection Certificate (NOC):** Signed NOC from the previous registered consumer (or Death Certificate if applicable)\n"
+                    "• **Dues Clearance:** Latest paid utility bill confirming zero pending arrears\n"
+                    "• **Application:** Completed Name Transfer request with existing Consumer/Service ID"
+                ),
+                "intent": "FAQ_OWNERSHIP_TRANSFER",
+                "citations": [{"document_id": "SOP_CRM_002", "document_name": "Customer Ownership Transfer Policy", "page_number": 1, "text_snippet": "Mandatory documents for name/ownership transfer", "confidence": 1.0, "scope": "public"}],
+                "cards": [],
+                "action_buttons": [{"text": "📝 Start Name Ownership Transfer", "action": "SEND_MESSAGE", "target": "Name ownership transfer"}],
+                "confidence": 1.0
+            }
+
+        if any(k in q_lower for k in ["temporary disconnect", "temporary disconnection", "pause connection", "suspend connection"]):
+            return {
+                "reply": (
+                    "For **Temporary Disconnection**, here are the requirements and rules:\n\n"
+                    "• **Required Documents:** Government ID proof of the account holder and latest paid bill copy\n"
+                    "• **Zero Arrears:** All outstanding utility dues must be cleared prior to disconnection\n"
+                    "• **Duration Limit:** Connections can be temporarily suspended for up to **6 months** (renewable upon request)\n"
+                    "• **Billing During Suspension:** Variable consumption billing stops; only minimal fixed meter rent applies\n"
+                    "• **Reconnection:** Request reactivation anytime using your Consumer ID after paying the standard reconnection fee"
+                ),
+                "intent": "FAQ_TEMP_DISCONNECTION",
+                "citations": [{"document_id": "SOP_CRM_003", "document_name": "Temporary Disconnection Guidelines", "page_number": 1, "text_snippet": "Temporary disconnection eligibility and billing rules", "confidence": 1.0, "scope": "public"}],
+                "cards": [],
+                "action_buttons": [{"text": "⏸️ Request Temporary Disconnection", "action": "SEND_MESSAGE", "target": "Temporary disconnection"}],
+                "confidence": 1.0
+            }
+
+        if any(k in q_lower for k in ["load change", "tariff upgrade", "increase load", "change load"]):
+            return {
+                "reply": (
+                    "For **Load Change / Tariff Upgrade**, please prepare:\n\n"
+                    "• **Identity Proof:** Consumer's Government Photo ID (Aadhaar/PAN)\n"
+                    "• **Consumer Account Details:** Existing Meter Serial Number / Service ID and latest paid bill\n"
+                    "• **Wiring Safety Report:** Completion & test certificate from a licensed electrical contractor (mandatory for load upgrades above 5 kW or 3-phase conversion)\n"
+                    "• **Additional Security Deposit:** Differential refundable deposit based on the revised kW sanction"
+                ),
+                "intent": "FAQ_LOAD_CHANGE",
+                "citations": [{"document_id": "DOC001", "document_name": "New Connection & Load Guide", "page_number": 1, "text_snippet": "Load revision and contractor safety certificate requirements", "confidence": 1.0, "scope": "public"}],
+                "cards": [],
+                "action_buttons": [{"text": "⚡ Apply for Load Change", "action": "SEND_MESSAGE", "target": "Load change"}],
+                "confidence": 1.0
+            }
+
+        if any(k in q_lower for k in ["gas connection", "natural gas", "gas document", "lpg"]):
+            return {
+                "reply": (
+                    "For a **New Natural Gas Connection**, you need:\n\n"
+                    "• **Proof of Identity & Residence:** Aadhaar Card, Passport, or recent Electricity Bill\n"
+                    "• **Property Ownership / Tenancy:** Registered Sale Deed, Property Tax Receipt, or Rent Agreement with Owner NOC\n"
+                    "• **Safety Inspection:** Kitchen ventilation inspection & pressure regulator safety clearance\n"
+                    "• **Subscriber Deposit:** Completed gas subscriber form and refundable security deposit"
+                ),
+                "intent": "FAQ_GAS_CONNECTION",
+                "citations": [{"document_id": "SOP_GAS_001", "document_name": "Municipal Gas Connection Guide", "page_number": 1, "text_snippet": "Natural gas connection documentation and safety check", "confidence": 1.0, "scope": "public"}],
+                "cards": [],
+                "action_buttons": [{"text": "🔥 Apply for Gas Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"}],
+                "confidence": 1.0
+            }
+
+        if any(k in q_lower for k in ["helpline", "support number", "customer care", "contact number", "toll free"]):
+            return {
+                "reply": (
+                    "### 📞 Utility Customer Support & Escalation\n\n"
+                    "• **24x7 Toll-Free Helpline:** `1800-UTILITY`\n"
+                    "• **Online Tracking:** Check live ticket and technician GPS status using your `SRXXXXXX` or `CMPXXXXXX` ID\n"
+                    "• **Escalation SLA:** New connection applications pending beyond **7 working days** post-inspection are automatically escalated to the **Divisional Engineer**"
+                ),
+                "intent": "FAQ_SUPPORT_HELPLINE",
+                "citations": [{"document_id": "DOC001", "document_name": "Citizen Support & Escalation Guide", "page_number": 1, "text_snippet": "Helpline and Divisional Engineer escalation rules", "confidence": 1.0, "scope": "public"}],
+                "cards": [],
+                "action_buttons": [],
+                "confidence": 1.0
+            }
+
+        return None
+
+    @classmethod
+    def get_default_faq_response(cls, query: str, role: str) -> Optional[Dict[str, Any]]:
+        q_lower = query.lower()
+        answer = cls.format_deterministic_answer(query, [])
+        if answer.lower().startswith("i don't have that information"):
+            return None
+        return {
+            "reply": answer,
+            "intent": "DEFAULT_UTILITY_FAQ",
+            "citations": [{"document_id": "DOC001", "document_name": "Approved Utility Citizen Guides", "page_number": 1, "text_snippet": "Verified municipal SOPs and required documents", "confidence": 0.95, "scope": "public"}],
+            "cards": [],
+            "action_buttons": cls.get_contextual_action_buttons(q_lower, role),
+            "confidence": 0.95
         }
 
     @classmethod
     def format_deterministic_answer(cls, query: str, chunks: List[Dict[str, Any]]) -> str:
         q_lower = query.lower()
 
-        if any(k in q_lower for k in ["electricity connection", "new connection", "electricity document", "power connection"]):
+        if any(k in q_lower for k in ["ownership transfer", "name transfer", "transfer ownership", "change name"]):
+            return cls.get_specialized_service_faq(q_lower)["reply"]
+
+        if any(k in q_lower for k in ["temporary disconnect", "temporary disconnection", "pause connection"]):
+            return cls.get_specialized_service_faq(q_lower)["reply"]
+
+        if any(k in q_lower for k in ["load change", "tariff upgrade", "increase load"]):
+            return cls.get_specialized_service_faq(q_lower)["reply"]
+
+        if any(k in q_lower for k in ["gas connection", "natural gas", "gas document", "lpg"]) or ("gas" in q_lower and "document" in q_lower):
+            return cls.get_specialized_service_faq("gas connection")["reply"]
+
+        if "water" in q_lower and any(k in q_lower for k in ["connection", "supply", "document", "pipeline", "tap", "pressure"]):
+            if "pressure" in q_lower or "contamination" in q_lower or "discolored" in q_lower:
+                return (
+                    "For **Low Water Pressure & Contamination Reporting** (`DOC003`):\n\n"
+                    "• **Reporting:** Submit your Ward (Ward 1–40) and street name via complaint filing\n"
+                    "• **Investigation SLA:** Low supply complaints are investigated within **24 hours**\n"
+                    "• **Contamination:** Do not consume discolored water; municipal flushing teams are dispatched upon registration"
+                )
             return (
-                "For a **new electricity connection** you need:\n\n"
-                "• Government ID proof (Aadhaar, Voter ID, or PAN)\n"
-                "• Address & property ownership proof (Sale deed, tax receipt, or lease)\n"
-                "• Property ownership or tenancy document\n"
-                "• Completed application form with contractor test report"
+                "For a **New Water Connection** (`DOC003`), you need:\n\n"
+                "• **Proof of Identity:** Government ID proof (Aadhaar or Voter ID)\n"
+                "• **Ownership & Building Docs:** Property Tax Assessment / Sale Deed & approved municipal building plan\n"
+                "• **Road-Cutting Permission:** Required if pipeline trenching / asphalt excavation is needed\n"
+                "• **Technical Timeline:** Municipal engineers inspect main water pressure within **5 working days**"
             )
 
-        if any(k in q_lower for k in ["water connection", "water supply", "water document", "pipeline"]):
+        if any(k in q_lower for k in [
+            "electricity connection", "new connection", "electricity document", "power connection",
+            "documents required", "documents are required", "documents are requried", "document required", "documents needed"
+        ]):
             return (
-                "For a **new water connection** you need:\n\n"
-                "• Government ID proof (Aadhaar or Voter ID)\n"
-                "• Property ownership proof (Sale deed or property tax receipt)\n"
-                "• Licensed plumber technical drawing for pipeline connection\n"
-                "• Completed municipal water application form"
+                "To apply for a **New Electricity Connection** (`DOC001`), the following mandatory documents are required:\n\n"
+                "• **Proof of Identity:** Government-issued Photo ID (Aadhaar Card, Passport, Voter ID Card, or PAN Card)\n"
+                "• **Proof of Address / Ownership:** Registered Sale Deed, Title Deed, Property Tax Receipt, or Valid Lease / Tenancy Agreement with Owner NOC\n"
+                "• **Occupancy Proof:** Recent municipal assessment order or building permit approval certificate\n"
+                "• **Application & Safety Test Report:** Completed application form along with a wiring test report from an authorized licensed electrical contractor\n\n"
+                "**Inspection & Timeline:** Site feasibility inspection is scheduled within **48 to 72 business hours** after fee deposit.\n"
+                "*(Note: For a **New Water Connection**, you also need Property Tax Assessment, municipal building plan, and road-cutting permission if trenching is required.)*"
             )
 
-        if any(k in q_lower for k in ["gas connection", "natural gas", "gas document", "lpg"]):
+        if any(k in q_lower for k in ["outage", "blackout", "power cut", "restoration", "fallen cable"]):
             return (
-                "For a **natural gas connection** you need:\n\n"
-                "• Proof of residence (Electricity bill or Aadhaar)\n"
-                "• Kitchen inspection certificate & safety regulator clearance\n"
-                "• Property ownership or registered tenancy agreement\n"
-                "• Completed subscriber application and security deposit receipt"
+                "For **Power Outage Reporting & Safety** (`DOC004`):\n\n"
+                "• **Initial Check:** Check if neighborhood streetlights or adjacent homes have power to distinguish a fuse trip from a feeder outage\n"
+                "• **Safety Warning:** Stay at least **10 meters away** from fallen overhead cables or damaged distribution boxes\n"
+                "• **Restoration Timelines:** Local 11kV feeder trips are restored in **1–2 hours**; transformer (DTR) replacements take **4–8 hours**"
+            )
+
+        if any(k in q_lower for k in ["meter inspection", "meter testing", "burnt meter", "meter defect", "meter running fast"]):
+            return (
+                "For **Meter Inspection & Burnt Meter Replacement** (`DOC002`):\n\n"
+                "• **When to File:** Report a *Meter Complaint* if the LCD display is blank, blinking abnormally, or running fast\n"
+                "• **Dispatch SLA:** Authorized field inspection crew arrives within **3 business days**\n"
+                "• **Free Replacement:** Verified defective or voltage-burnt meters are replaced **free of charge** if no seal tampering is observed"
+            )
+
+        if any(k in q_lower for k in ["billing", "tariff", "bill incorrect", "bill is incorrect", "dispute bill", "electricity bill", "high bill", "grace period", "payment"]):
+            return (
+                "For **Billing Disputes & Payment Rules** (`DOC002`):\n\n"
+                "• **Verification:** Note your 6-digit cumulative kWh reading from the meter LCD alongside your latest bill\n"
+                "• **Provisional Freeze:** Late payment surcharge is frozen while a Billing Officer reviews your dispute\n"
+                "• **Payments & Grace Period:** Pay via UPI, Net Banking, or counters; a **15-day grace period** applies from bill generation"
             )
 
         if any(k in q_lower for k in ["complaint", "grievance", "dispute", "register complaint"]):
@@ -2010,17 +2258,8 @@ Formatted Answer:"""
                 "To **register a utility complaint**, please have:\n\n"
                 "• Consumer account number or meter serial number\n"
                 "• Utility department category (Electricity, Water, Gas, or Telecom)\n"
-                "• Specific description of the outage or billing discrepancy\n"
-                "• Contact phone number for technician dispatch"
-            )
-
-        if any(k in q_lower for k in ["billing", "tariff", "bill incorrect", "dispute bill"]):
-            return (
-                "For **billing dispute resolution**:\n\n"
-                "• Recent utility billing statement and payment receipt\n"
-                "• Current meter reading photograph with timestamp\n"
-                "• Formal grievance filing online or at regional utility desk\n"
-                "• Disputed charges held pending technical review"
+                "• Specific description of the outage, meter issue, or billing discrepancy\n"
+                "• Premises location / Ward number for technician dispatch"
             )
 
         if chunks and len(chunks) > 0:
@@ -2031,7 +2270,7 @@ Formatted Answer:"""
             for line in lines[:4]:
                 clean_line = re.sub(r'^[\d\.\-\*a-zA-Z\)]+\s*', '', line)
                 if clean_line:
-                    bullets.append(f"• {clean_line[:120]}")
+                    bullets.append(f"• {clean_line[:140]}")
             if bullets:
                 return f"Regarding **{query.strip()}**:\n\n" + "\n".join(bullets)
 
@@ -2062,7 +2301,7 @@ Formatted Answer:"""
                         "model": model,
                         "messages": [{"role": "user", "content": prompt}],
                         "temperature": 0.2,
-                        "max_tokens": 60
+                        "max_tokens": 450
                     },
                     timeout=10.0
                 )

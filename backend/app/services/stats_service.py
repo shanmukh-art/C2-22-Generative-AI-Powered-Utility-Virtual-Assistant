@@ -107,6 +107,18 @@ class StatsService:
         msg = user_message.strip()
         lower = msg.lower()
 
+        # Do not intercept informational / FAQ / SOP questions as live database queries
+        faq_markers = [
+            "document", "documents", "requried", "required", "needed",
+            "requirement", "requirements", "eligibility", "eligible",
+            "how to", "how do i", "how can i", "how does", "how long", "how much",
+            "what to do", "what should i do", "procedure", "process", "steps to", "steps for",
+            "fee", "fees", "cost", "charges", "deposit", "tariff slab", "grace period",
+            "safety", "rule", "rules", "guideline", "guidelines", "faq", "explain", "why is"
+        ]
+        if any(m in lower for m in faq_markers):
+            return None
+
         # Check if the query is asking to list or show data
         data_query_keywords = [
             "list", "show", "get", "display", "fetch", "find", "view",
