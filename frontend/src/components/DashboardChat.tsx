@@ -47,7 +47,7 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
   onOpenUploadDoc
 }) => {
   const { user } = useAuth();
-  const userName = user?.name ? user.name.split(' ')[0] : (role === 'Employee' ? 'Priya' : (role === 'Administrator' ? 'Amit' : 'John'));
+  const userName = user?.name ? user.name.split(' ')[0] : (role === 'Employee' ? 'Priya' : (role === 'Technician' ? 'Rajesh' : (role === 'Administrator' ? 'Amit' : 'John')));
 
   // Collapsed state (persisted in localStorage)
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
@@ -73,6 +73,8 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
     switch (role) {
       case 'Employee':
         return `Hi ${userName}! I can help you accept requests, assign technicians, monitor incidents, and summarize operations.`;
+      case 'Technician':
+        return `Hi ${userName}! I can show your assigned field jobs, mark dispatches Arrived/Completed, and look up internal safety SOPs.`;
       case 'Administrator':
         return `Hi ${userName}! I can help you upload and ingest SOP documents, manage users, and monitor system telemetry.`;
       case 'Customer':
@@ -93,6 +95,15 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
           'Show critical incidents',
           'List all successfully resolved cases',
           'Find an SOP'
+        ];
+      case 'Technician':
+        return [
+          'Show my assigned jobs',
+          'Mark SR000102 Arrived at Site',
+          'Mark SR000102 as Completed',
+          'Show critical incidents',
+          'Find an SOP',
+          "Summarize today's operations"
         ];
       case 'Administrator':
         return [
@@ -701,7 +712,7 @@ export const DashboardChat: React.FC<DashboardChatProps> = ({
             value={inputMessage}
             onChange={(e) => setInputMessage(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={`Ask about ${role === 'Customer' ? 'services or complaints' : (role === 'Employee' ? 'outages & SOPs' : 'users & docs')}…`}
+            placeholder={`Ask about ${role === 'Customer' ? 'services or complaints' : (role === 'Technician' ? 'assigned jobs & SOPs' : (role === 'Employee' ? 'outages & SOPs' : 'users & docs'))}…`}
             className="flex-1 bg-transparent border-none text-xs text-content-main focus:outline-none placeholder:text-content-muted"
           />
           <button

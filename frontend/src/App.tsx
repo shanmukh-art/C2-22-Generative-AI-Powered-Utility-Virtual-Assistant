@@ -9,6 +9,7 @@ import { LandingPage } from './pages/LandingPage';
 import { ChatPage } from './pages/ChatPage';
 import { CustomerDashboard } from './pages/CustomerDashboard';
 import { EmployeeDashboard } from './pages/EmployeeDashboard';
+import { TechnicianDashboard } from './pages/TechnicianDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { RequestsPage } from './pages/RequestsPage';
 import { ComplaintsPage } from './pages/ComplaintsPage';
@@ -74,17 +75,29 @@ const AppContent: React.FC = () => {
 
     if (currentPage === 'login') {
       if (user.role === 'Employee') setCurrentPage('employee-dash');
+      else if (user.role === 'Technician') setCurrentPage('technician-dash');
       else if (user.role === 'Administrator') setCurrentPage('admin-dash');
       else setCurrentPage('customer-dash');
       return;
     }
 
+    const defaultRoleDash =
+      user.role === 'Employee'
+        ? 'employee-dash'
+        : user.role === 'Technician'
+        ? 'technician-dash'
+        : user.role === 'Administrator'
+        ? 'admin-dash'
+        : 'customer-dash';
+
     if (currentPage === 'customer-dash' && user.role !== 'Customer') {
-      setCurrentPage(user.role === 'Employee' ? 'employee-dash' : 'admin-dash');
+      setCurrentPage(defaultRoleDash);
     } else if (currentPage === 'employee-dash' && user.role !== 'Employee') {
-      setCurrentPage(user.role === 'Customer' ? 'customer-dash' : 'admin-dash');
+      setCurrentPage(defaultRoleDash);
+    } else if (currentPage === 'technician-dash' && user.role !== 'Technician') {
+      setCurrentPage(defaultRoleDash);
     } else if (currentPage === 'admin-dash' && user.role !== 'Administrator') {
-      setCurrentPage(user.role === 'Customer' ? 'customer-dash' : 'employee-dash');
+      setCurrentPage(defaultRoleDash);
     } else if (currentPage === 'audit' && user.role !== 'Administrator') {
       setCurrentPage('chat');
     } else if (currentPage === 'operations' && user.role === 'Customer') {
@@ -137,12 +150,14 @@ const AppContent: React.FC = () => {
           onSelectPersona={async (personaId) => {
             await switchPersona(personaId);
             if (personaId === 'EMP0001') setCurrentPage('employee-dash');
+            else if (personaId === 'TECH0001') setCurrentPage('technician-dash');
             else if (personaId === 'ADM0001') setCurrentPage('admin-dash');
             else setCurrentPage('customer-dash');
           }}
           onLoginSuccess={() => {
             setLoginInitialPersona(undefined);
             if (user?.role === 'Employee') setCurrentPage('employee-dash');
+            else if (user?.role === 'Technician') setCurrentPage('technician-dash');
             else if (user?.role === 'Administrator') setCurrentPage('admin-dash');
             else setCurrentPage('customer-dash');
           }}
@@ -212,6 +227,13 @@ const AppContent: React.FC = () => {
       case 'employee-dash':
         return (
           <EmployeeDashboard
+            key={refreshKey}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'technician-dash':
+        return (
+          <TechnicianDashboard
             key={refreshKey}
             onNavigate={handleNavigate}
           />
@@ -288,7 +310,7 @@ const AppContent: React.FC = () => {
         />
 
         {/* Dynamic Page Container with Docked Right-Side AI Assistant on Dashboards */}
-        {['customer-dash', 'employee-dash', 'admin-dash'].includes(currentPage) ? (
+        {['customer-dash', 'employee-dash', 'technician-dash', 'admin-dash'].includes(currentPage) ? (
           <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0 bg-surface-page">
             {/* Dashboard Content: stays on left, shrinks to fit, own scroll */}
             <main className="flex-1 overflow-y-auto pb-8 min-w-0">

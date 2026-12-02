@@ -116,7 +116,7 @@ class KnowledgeVectorStore:
             chunk_scope = (chunk.get("scope") or "public").lower()
             if role == "Customer" and chunk_scope != "public":
                 continue
-            if role == "Employee" and chunk_scope in ["admin", "admin-only"]:
+            if role in ["Employee", "Technician"] and chunk_scope in ["admin", "admin-only"]:
                 continue
 
             doc_tokens = chunk.get("_tokens", [])

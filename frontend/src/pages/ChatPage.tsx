@@ -82,6 +82,15 @@ export const ChatPage: React.FC<{ initialQuery?: string }> = ({ initialQuery }) 
           'Show critical incidents',
           'List all successfully resolved cases'
         ];
+      case 'Technician':
+        return [
+          'Show my assigned jobs',
+          'Mark SR000102 Arrived at Site',
+          'Mark SR000102 as Completed',
+          'Show critical incidents',
+          'Find an SOP',
+          "Summarize today's operations"
+        ];
       case 'Administrator':
         return [
           'Ingest document',

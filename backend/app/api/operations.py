@@ -27,7 +27,7 @@ async def get_operational_logs(
     area: Optional[str] = Query(None),
     severity: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
-    current_user: Dict[str, Any] = Depends(require_role([UserRole.CUSTOMER, UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
+    current_user: Dict[str, Any] = Depends(require_role([UserRole.CUSTOMER, UserRole.TECHNICIAN, UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
 ):
     """
     Returns operational logs and public outage notices.
@@ -54,7 +54,7 @@ async def get_operational_logs(
 @router.post("/summarize", response_model=Dict[str, Any])
 async def summarize_operations(
     payload: SummarizeRequest,
-    current_user: Dict[str, Any] = Depends(require_role([UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
+    current_user: Dict[str, Any] = Depends(require_role([UserRole.TECHNICIAN, UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
 ):
     """
     Summarizes daily operational issues, critical outages, and crew deployments using Generative AI.

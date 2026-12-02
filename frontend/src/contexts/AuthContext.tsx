@@ -14,6 +14,7 @@ export interface DemoPersona {
 export const PRESET_USERS: DemoPersona[] = [
   { id: 'CUST0001', name: 'John Doe', email: 'john.doe@example.com', role: 'Customer', city: 'Riverside', dept: 'Customer' },
   { id: 'EMP0001', name: 'Priya Singh', email: 'priya.singh@utilityai.org', role: 'Employee', city: 'Green Park', dept: 'Operations' },
+  { id: 'TECH0001', name: 'Rajesh Kumar', email: 'rajesh.kumar@utilityai.org', role: 'Technician', city: 'Tech Zone', dept: 'Field Engineering' },
   { id: 'ADM0001', name: 'Amit Kumar', email: 'amit.kumar@utilityai.org', role: 'Administrator', city: 'Central Office', dept: 'Administrator' },
 ];
 

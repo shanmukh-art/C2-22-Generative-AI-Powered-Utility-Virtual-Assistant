@@ -50,6 +50,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
       ];
     }
 
+    if (role === 'Technician') {
+      return [
+        ...commonStart,
+        { id: 'technician-dash', label: 'Field Dispatch', icon: LayoutDashboard, badge: 'Live GPS' },
+        { id: 'operations', label: 'Operations', icon: Activity, badge: 'Outages' },
+        { id: 'knowledge', label: 'Engineering SOPs', icon: BookOpen },
+        { id: 'profile', label: 'Profile', icon: User }
+      ];
+    }
+
     // Administrator
     return [
       ...commonStart,
@@ -74,6 +84,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
     if (currentPage === id) return true;
     if (id === 'customer-dash' && currentPage === 'customer-dash') return true;
     if (id === 'employee-dash' && currentPage === 'employee-dash') return true;
+    if (id === 'technician-dash' && currentPage === 'technician-dash') return true;
     if (id === 'admin-dash' && currentPage === 'admin-dash') return true;
     return false;
   };
@@ -193,10 +204,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
             <button
               onClick={() => {
                 if (role === 'Customer') switchPersona('EMP0001');
-                else if (role === 'Employee') switchPersona('ADM0001');
+                else if (role === 'Employee') switchPersona('TECH0001');
+                else if (role === 'Technician') switchPersona('ADM0001');
                 else switchPersona('CUST0001');
               }}
-              title="Cycle persona (Customer → Employee → Admin)"
+              title="Cycle persona (Customer → Employee → Technician → Admin)"
               className="p-1.5 rounded-xl bg-white/10 hover:bg-[#6D28F5] text-slate-300 hover:text-white transition shadow-xs"
             >
               <Zap className="w-3.5 h-3.5 text-purple-300 hover:text-white" />

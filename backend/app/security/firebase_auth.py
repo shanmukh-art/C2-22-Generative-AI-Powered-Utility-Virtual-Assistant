@@ -15,7 +15,7 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> Dict[
     """
     Retrieves the verified user profile from MongoDB based on active persona / user identifier.
     Supports:
-    1. Direct User ID tokens: 'Bearer CUST0001', 'Bearer EMP0001', 'Bearer ADM0001'
+    1. Direct User ID tokens: 'Bearer CUST0001', 'Bearer EMP0001', 'Bearer TECH0001', 'Bearer ADM0001'
     2. Email-based tokens: 'Bearer john.doe@example.com'
     3. Firebase ID tokens (backward compatible fallback)
     4. Default fallback to CUST0001 (John Doe) if no header is present

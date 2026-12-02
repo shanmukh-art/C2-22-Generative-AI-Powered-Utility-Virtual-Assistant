@@ -1,7 +1,7 @@
 import React from 'react';
 import { useAuth, PRESET_USERS, DemoPersona } from '../contexts/AuthContext';
 import {
-  User, Briefcase, Shield, ArrowRight, CheckCircle2, Zap
+  User, Briefcase, Shield, ArrowRight, CheckCircle2, Zap, Wrench
 } from 'lucide-react';
 
 export interface AuthCardProps {
@@ -33,6 +33,8 @@ export const AuthCard: React.FC<AuthCardProps> = ({
         return <Shield className="w-5 h-5 text-purple-400" />;
       case 'Employee':
         return <Briefcase className="w-5 h-5 text-blue-400" />;
+      case 'Technician':
+        return <Wrench className="w-5 h-5 text-amber-400" />;
       default:
         return <User className="w-5 h-5 text-emerald-400" />;
     }
@@ -44,6 +46,8 @@ export const AuthCard: React.FC<AuthCardProps> = ({
         return 'bg-purple-900/60 text-purple-300 border-purple-700/60';
       case 'Employee':
         return 'bg-blue-900/60 text-blue-300 border-blue-700/60';
+      case 'Technician':
+        return 'bg-amber-900/60 text-amber-300 border-amber-700/60';
       default:
         return 'bg-emerald-900/60 text-emerald-300 border-emerald-700/60';
     }

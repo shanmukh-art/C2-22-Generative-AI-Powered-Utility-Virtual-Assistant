@@ -484,6 +484,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           ? 'bg-[#F3EEFF] text-[#6D28F5]'
                           : u.role === 'Employee'
                           ? 'bg-blue-50 text-blue-600'
+                          : u.role === 'Technician'
+                          ? 'bg-amber-50 text-amber-700'
                           : 'bg-slate-100 text-slate-700'
                       }`}>
                         {u.role}

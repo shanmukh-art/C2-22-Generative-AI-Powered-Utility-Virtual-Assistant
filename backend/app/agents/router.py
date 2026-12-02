@@ -789,25 +789,29 @@ class AgentQueryRouter:
         cmp_match = re.search(r'\b(CMP\d{5,6})\b', query, re.IGNORECASE)
         inc_match = re.search(r'\b(INC\d{3,6})\b', query, re.IGNORECASE)
 
-        has_action_verb = any(v in lower for v in ["accept", "assign", "resolve", "complete", "dispatch", "close", "reassign", "mark", "progress", "in progress", "update", "set"])
+        has_action_verb = any(v in lower for v in [
+            "accept", "assign", "resolve", "complete", "dispatch", "close", "reassign",
+            "mark", "progress", "in progress", "update", "set", "arrived", "en route"
+        ])
 
         is_employee_cmd = any(lower.startswith(k) or f" {k} " in f" {lower} " for k in [
             "accept request", "accept ticket", "accept and assign", "assign ticket", "assign request",
             "assign technician", "assign to", "mark request", "mark ticket", "mark sr", "resolve request", "resolve ticket",
-            "complete request", "close request", "accept complaint", "resolve complaint", "resolve incident", "mark incident"
+            "complete request", "close request", "accept complaint", "resolve complaint", "resolve incident", "mark incident",
+            "arrived at site", "mark arrived"
         ])
 
         if not (is_employee_cmd or (has_action_verb and (sr_match or cmp_match or inc_match))):
             return None
 
-        # RBAC Check: Employee or Administrator role required
-        if role not in ["Employee", "Administrator"]:
+        # RBAC Check: Employee, Technician, or Administrator role required
+        if role not in ["Employee", "Technician", "Administrator"]:
             cls.log_audit(user_id, role, "EMPLOYEE_ACTION_RBAC_DENIED", "operations", query, "DENIED")
             return {
                 "reply": (
                     "🔒 **Access Restricted by RBAC**:\n\n"
-                    "Accepting service requests, assigning technicians, and updating incident statuses are restricted to **Utility Employees** and **System Administrators**.\n\n"
-                    "Please switch to an Employee persona (Priya Singh) or Administrator persona (Amit Kumar) to perform operations workbench actions."
+                    "Accepting service requests, dispatching field crews, and updating incident statuses are restricted to **Utility Employees**, **Field Technicians**, and **System Administrators**.\n\n"
+                    "Please switch to an Employee (Priya Singh), Technician (Rajesh Kumar), or Administrator (Amit Kumar) persona to perform field/operations actions."
                 ),
                 "intent": "RBAC_RESTRICTED",
                 "citations": [],
@@ -888,14 +892,20 @@ class AgentQueryRouter:
                     "latency_ms": int((time.time() - start_time) * 1000)
                 }
 
-            if "in progress" in lower or "dispatch" in lower:
+            if "in progress" in lower or "dispatch" in lower or "arrived" in lower:
+                is_arrived = "arrived" in lower
+                tech_stat = "Arrived at Site" if is_arrived else "Arrived at Site"
+                update_payload = {
+                    "status": "In Progress",
+                    "technician_status": tech_stat,
+                    "updated_at": now_str
+                }
+                if is_arrived:
+                    update_payload["technician_eta_mins"] = 0
+                    update_payload["technician_distance_km"] = 0.0
                 db.service_requests.update_one(
                     {"request_id": req_id},
-                    {"$set": {
-                        "status": "In Progress",
-                        "technician_status": "Arrived at Site",
-                        "updated_at": now_str
-                    }}
+                    {"$set": update_payload}
                 )
                 cls.log_audit(user_id, role, "OPERATIONS_IN_PROGRESS_CHATBOT", req_id, "Marked In Progress via Chatbot", "SUCCESS")
                 return {
@@ -1782,9 +1792,63 @@ class AgentQueryRouter:
                 }
 
         # -------------------------------------------------------------
-        # ROLE BEHAVIOR: EMPLOYEE
+        # ROLE BEHAVIOR: EMPLOYEE & TECHNICIAN
         # -------------------------------------------------------------
-        elif role == "Employee":
+        elif role in ["Employee", "Technician"]:
+            # Technician-specific: "My assigned jobs" / "Show my field dispatches"
+            if role == "Technician" and any(k in lower for k in ["my assigned", "assigned jobs", "my jobs", "my dispatch", "field jobs", "assigned to me"]):
+                user_doc = db.users.find_one({"user_id": user_id}) or {}
+                tech_name = user_doc.get("name", "Rajesh Kumar")
+                my_jobs = list(db.service_requests.find({
+                    "technician_name": {"$regex": tech_name, "$options": "i"},
+                    "status": {"$nin": ["Completed", "Resolved", "Rejected"]}
+                }).sort("updated_at", -1).limit(8))
+                if not my_jobs:
+                    my_jobs = list(db.service_requests.find({
+                        "status": {"$in": ["Assigned", "In Progress"]}
+                    }).sort("updated_at", -1).limit(5))
+
+                rows = [
+                    {
+                        "id": r.get("request_id"),
+                        "utility": r.get("utility", "Electricity"),
+                        "status": r.get("status", "Assigned"),
+                        "priority": r.get("priority", "Medium"),
+                        "location": r.get("service_location", "Ward 12"),
+                        "assignee": r.get("technician_name") or f"{tech_name} (Field Crew)",
+                        "description": r.get("description", r.get("request_type", "Field Inspection"))
+                    }
+                    for r in my_jobs
+                ]
+                action_buttons = []
+                if rows:
+                    first_id = rows[0]["id"]
+                    action_buttons = [
+                        {"text": f"📍 Mark Arrived: {first_id}", "action": "SEND_MESSAGE", "target": f"Mark {first_id} Arrived at Site"},
+                        {"text": f"🎉 Complete Job: {first_id}", "action": "SEND_MESSAGE", "target": f"Mark {first_id} as Completed"}
+                    ]
+                cls.log_audit(user_id, role, "TECHNICIAN_MY_JOBS", "service_requests", f"Loaded {len(rows)} field jobs", "SUCCESS")
+                return {
+                    "reply": (
+                        f"### 🔧 Field Dispatch Queue for **{tech_name}** ({len(rows)} Active)\n\n"
+                        + "\n".join([f"• **{r['id']}** ({r['utility']} · {r['location']}) — **{r['status']}** ({r['priority']})" for r in rows[:5]])
+                        + "\n\nUse the buttons below or type `Mark <ID> Arrived at Site` / `Complete <ID>` to update live GPS & ticket status."
+                    ),
+                    "intent": "TECHNICIAN_ASSIGNED_JOBS",
+                    "citations": [{"document_id": "CRM_DISPATCH", "document_name": "Field Dispatch Queue", "page_number": 1, "text_snippet": f"{len(rows)} active field jobs", "confidence": 1.0, "scope": "internal"}],
+                    "cards": [{
+                        "type": "DATA_TABLE",
+                        "title": f"Field Dispatch Queue ({tech_name})",
+                        "total_count": len(rows),
+                        "showing_count": len(rows),
+                        "filter_summary": "Assigned & Active Field Tasks",
+                        "rows": rows
+                    }] if rows else [],
+                    "action_buttons": action_buttons,
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
             # "Summarize today's operations"
             if any(k in lower for k in ["summarize today's operations", "summarize operations", "today's operations", "operational summary", "daily operations"]):
                 cls.log_audit(user_id, role, "OPERATIONAL_SUMMARY", "operational_logs", "Generated staff summary", "SUCCESS")

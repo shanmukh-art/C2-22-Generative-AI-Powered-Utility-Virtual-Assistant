@@ -170,6 +170,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onNavigateLanding, onOpenCommand
                               ? 'bg-slate-900'
                               : demo.role === 'Employee'
                               ? 'bg-purple-500'
+                              : demo.role === 'Technician'
+                              ? 'bg-amber-500'
                               : 'bg-blue-500'
                           }`}
                         />

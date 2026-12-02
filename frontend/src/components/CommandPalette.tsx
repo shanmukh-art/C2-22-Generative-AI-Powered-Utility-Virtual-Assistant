@@ -59,6 +59,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       icon: LayoutDashboard,
       action: () => {
         if (user?.role === 'Employee') onNavigate('employee-dash');
+        else if (user?.role === 'Technician') onNavigate('technician-dash');
         else if (user?.role === 'Administrator') onNavigate('admin-dash');
         else onNavigate('customer-dash');
         onClose();
@@ -128,6 +129,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       category: 'Switch Role (RBAC)',
       icon: Activity,
       action: () => { switchPersona('EMP0001'); onClose(); }
+    },
+    {
+      id: 'role-tech',
+      title: 'Switch to Rajesh Kumar (Field Technician)',
+      category: 'Switch Role (RBAC)',
+      icon: Zap,
+      action: () => { switchPersona('TECH0001'); onClose(); }
     },
     {
       id: 'role-adm',

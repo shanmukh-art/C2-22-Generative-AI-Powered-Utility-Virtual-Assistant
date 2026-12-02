@@ -297,7 +297,7 @@ class StatsService:
         lines.append(f"\n*Source: Verified live MongoDB `{collection_name}` records | Endpoint: `{endpoint}`*")
 
         action_buttons = []
-        if role in ["Employee", "Administrator"] and table_rows:
+        if role in ["Employee", "Technician", "Administrator"] and table_rows:
             first_row = table_rows[0]
             fid = first_row["id"]
             fst = (first_row["status"] or "").lower()

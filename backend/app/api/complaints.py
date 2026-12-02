@@ -177,7 +177,7 @@ async def create_complaint(payload: ComplaintCreate, current_user: Dict[str, Any
 async def update_complaint(
     complaint_id: str,
     payload: ComplaintUpdate,
-    current_user: Dict[str, Any] = Depends(require_role([UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
+    current_user: Dict[str, Any] = Depends(require_role([UserRole.TECHNICIAN, UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
 ):
     """
     Operations endpoint for operations staff to Acknowledge, Investigate, and Resolve consumer complaints.

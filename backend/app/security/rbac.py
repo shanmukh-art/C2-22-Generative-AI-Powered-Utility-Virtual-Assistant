@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 class UserRole(str, Enum):
     CUSTOMER = "Customer"
     EMPLOYEE = "Employee"
+    TECHNICIAN = "Technician"
     ADMINISTRATOR = "Administrator"
 
 class RBACManager:

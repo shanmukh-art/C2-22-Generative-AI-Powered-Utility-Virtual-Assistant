@@ -211,7 +211,7 @@ async def get_service_request_tracking(request_id: str, current_user: Dict[str, 
 async def update_technician_dispatch(
     request_id: str,
     payload: TechnicianDispatchUpdate,
-    current_user: Dict[str, Any] = Depends(require_role([UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
+    current_user: Dict[str, Any] = Depends(require_role([UserRole.TECHNICIAN, UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
 ):
     """
     Operations endpoint for field technicians and dispatch operators to update live GPS, ETA, and progress.
@@ -274,7 +274,7 @@ async def update_technician_dispatch(
 async def update_service_request(
     request_id: str,
     payload: ServiceRequestUpdate,
-    current_user: Dict[str, Any] = Depends(require_role([UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
+    current_user: Dict[str, Any] = Depends(require_role([UserRole.TECHNICIAN, UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
 ):
     """
     Operations endpoint for operations staff to Accept, Assign, and Update service requests.

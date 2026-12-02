@@ -194,6 +194,25 @@ class DatabaseManager:
                     self.db.users.insert_many(users)
                     print(f"Seeded {len(users)} users into MongoDB.")
 
+        # Ensure default Field Technician persona (TECH0001 - Rajesh Kumar) exists
+        if not self.db.users.find_one({"user_id": "TECH0001"}):
+            try:
+                self.db.users.insert_one({
+                    "user_id": "TECH0001",
+                    "firebase_uid": None,
+                    "name": "Rajesh Kumar",
+                    "email": "rajesh.kumar@utilityai.org",
+                    "role": "Technician",
+                    "city": "Tech Zone",
+                    "department": "Field Engineering",
+                    "phone": "+91 98480 22319",
+                    "status": "Active",
+                    "is_active": True,
+                    "created_at": "2026-01-15"
+                })
+            except Exception:
+                pass
+
         # Initialize atomic customer_id sequence counter
         if self.db.counters.count_documents({"_id": "customer_id"}) == 0:
             import re
