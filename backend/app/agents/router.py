@@ -1996,12 +1996,56 @@ class AgentQueryRouter:
         # -------------------------------------------------------------
         rag_res = AgentTools.search_knowledge_base(query=trimmed, role=role)
         cls.log_audit(user_id, role, "KNOWLEDGE_RAG_SEARCH", trimmed, "RAG Retrieval", "FALLBACK" if rag_res.get("insufficient_context") else "SUCCESS")
+        live_ctx = cls.build_live_context(user_id, role)
 
         if rag_res.get("insufficient_context"):
             faq_fallback = cls.get_default_faq_response(trimmed, role)
             if faq_fallback:
                 faq_fallback["latency_ms"] = int((time.time() - start_time) * 1000)
                 return faq_fallback
+
+            # Invoke OpenRouter / Gemini API with live RBAC-scoped utility & account context
+            ai_prompt = f"""You are UtilityAI, the official Generative AI Assistant for TechBharat Municipal Utilities (Project C2-22).
+Answer the user's question clearly, helpfully, and strictly grounded in the LIVE UTILITY & ACCOUNT CONTEXT below.
+Rules:
+1. Respect RBAC strictly: Customers may only see their own account stats and public SOPs; never reveal other customers' IDs or internal SCADA telemetry to a Customer.
+2. Never invent fake ticket IDs (SRXXXXXX / CMPXXXXXX), fake counts, or unverified phone numbers.
+3. If the question asks about utilities, services, your capabilities, or the user's live counts/status shown below, give a concise, structured answer.
+4. ONLY if the question is completely unrelated to utilities, municipal services, or this portal (for example: world capitals, sports, coding homework), reply strictly with: "I don't have that information in the approved utility documentation. Please contact utility customer support at 1800-UTILITY."
+
+{live_ctx}
+
+USER ROLE: {role} | USER ID: {user_id}
+USER QUESTION:
+{trimmed}
+
+Formatted Answer:"""
+
+            ai_answer = cls.call_llm(ai_prompt)
+            svc_fallback = cls.format_services_and_counts_answer(trimmed, user_id, role)
+
+            if ai_answer and not ai_answer.lower().startswith("i don't have that information"):
+                return {
+                    "reply": ai_answer,
+                    "intent": "AI_GENERATED_ANSWER",
+                    "citations": [{"document_id": "UTILITYAI_LIVE", "document_name": "UtilityAI Live Context & SOPs", "page_number": 1, "text_snippet": "Grounded on live account state & approved utility catalog", "confidence": 0.95, "scope": "public"}],
+                    "cards": [],
+                    "action_buttons": cls.get_contextual_action_buttons(lower, role),
+                    "confidence": 0.95,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
+            if svc_fallback:
+                return {
+                    "reply": svc_fallback,
+                    "intent": "UTILITY_SERVICES_INFO",
+                    "citations": [{"document_id": "UTILITY_CATALOG", "document_name": "Utility Services & Live Account Registry", "page_number": 1, "text_snippet": "5 utility sectors, 5 service types, and live MongoDB counts", "confidence": 1.0, "scope": "public"}],
+                    "cards": [],
+                    "action_buttons": cls.get_contextual_action_buttons("new connection " + lower, role),
+                    "confidence": 1.0,
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+
             return {
                 "reply": "I don't have that information in the approved utility documentation. Please contact utility customer support at 1800-UTILITY or submit a formal inquiry.",
                 "intent": "LOW_CONFIDENCE_FALLBACK",
@@ -2023,11 +2067,13 @@ class AgentQueryRouter:
         ])
 
         llm_prompt = f"""You are the official Utility Virtual Assistant for TechBharat (Project C2-22).
-Answer the user's question clearly, concisely, and strictly grounded in the verified utility context below.
-If the answer cannot be found in the context, respond strictly with: "I don't have that information in the approved utility documentation. Please contact utility customer support."
+Answer the user's question clearly, concisely, and strictly grounded in the verified utility context and live account summary below.
+If the answer cannot be found in the context and is unrelated to municipal utility services, respond strictly with: "I don't have that information in the approved utility documentation. Please contact utility customer support."
 
 VERIFIED UTILITY CONTEXT:
 {context_str}
+
+{live_ctx}
 
 USER QUESTION:
 {trimmed}
@@ -2039,8 +2085,12 @@ Formatted Answer:"""
             det = cls.format_deterministic_answer(trimmed, chunks)
             if not det.lower().startswith("i don't have that information"):
                 answer = det
-            elif not answer:
-                answer = det
+            else:
+                svc_fallback = cls.format_services_and_counts_answer(trimmed, user_id, role)
+                if svc_fallback:
+                    answer = svc_fallback
+                elif not answer:
+                    answer = det
 
         clean_citations = []
         for c in rag_res.get("citations", []):
@@ -2071,6 +2121,88 @@ Formatted Answer:"""
         }
 
     @staticmethod
+    def build_live_context(user_id: str, role: str) -> str:
+        """Builds an RBAC-safe snapshot of live MongoDB state and supported utility services for LLM grounding."""
+        db = get_database()
+        lines = [
+            "SUPPORTED MUNICIPAL UTILITY CATALOG:",
+            "- 5 Utility Sectors: Electricity, Water, Gas, Telecom, Solid Waste",
+            "- 5 Service Request Types: 1) New Connection, 2) Name / Ownership Transfer, 3) Temporary Disconnection, 4) Load Change / Tariff Upgrade, 5) Meter Inspection & Testing",
+            "- Citizen Actions Supported in Chat: Apply for any service request above, Lodge a Grievance, Track Request/Complaint Status, View Live Technician GPS, Billing & Outage Help",
+            "- Toll-Free Helpline: 1800-UTILITY"
+        ]
+
+        if role == "Customer":
+            user_reqs = list(db.service_requests.find({"customer_id": user_id}))
+            user_cmps = list(db.complaints.find({"customer_id": user_id}))
+            active_reqs = sum(1 for r in user_reqs if r.get("status") not in ["Completed", "Resolved", "Rejected"])
+            resolved_reqs = sum(1 for r in user_reqs if r.get("status") in ["Completed", "Resolved"])
+            open_cmps = sum(1 for c in user_cmps if c.get("status") not in ["Resolved", "Closed"])
+            lines.append(f"LIVE ACCOUNT STATS FOR CUSTOMER {user_id}:")
+            lines.append(f"- Service Requests: {len(user_reqs)} total ({active_reqs} active, {resolved_reqs} resolved)")
+            lines.append(f"- Complaints / Grievances: {len(user_cmps)} total ({open_cmps} open)")
+        else:
+            stats = StatsService.get_all_stats()
+            inc = stats["incidents"]
+            sr = stats["service_requests"]
+            cmp = stats["complaints"]
+            lines.append(f"LIVE SYSTEM TELEMETRY FOR STAFF ({role}):")
+            lines.append(f"- Service Requests: {sr['total']} total ({sr['awaiting_acceptance']} awaiting acceptance, {sr['assigned_in_progress']} assigned/in progress, {sr['resolved']} resolved)")
+            lines.append(f"- Complaints: {cmp['total']} total ({cmp['awaiting_acceptance']} awaiting, {cmp['assigned_in_progress']} assigned, {cmp['resolved']} resolved)")
+            lines.append(f"- Operational SCADA Incidents: {inc['total']} total ({inc['active_outages']} active outages, {inc['critical']} critical, {inc['resolved_today']} resolved today)")
+
+        return "\n".join(lines)
+
+    @classmethod
+    def format_services_and_counts_answer(cls, query: str, user_id: str, role: str) -> Optional[str]:
+        """Deterministic grounded response for 'how many services' / service catalog / live count queries."""
+        q_lower = query.lower()
+        is_service_query = any(k in q_lower for k in [
+            "how many service", "how many services", "what services", "which services",
+            "available services", "utility services", "types of service", "list services",
+            "how many request", "how many complaint", "service offered", "services offered",
+            "services available", "services provided"
+        ])
+        if not is_service_query:
+            return None
+
+        db = get_database()
+        if role == "Customer":
+            user_reqs = list(db.service_requests.find({"customer_id": user_id}))
+            user_cmps = list(db.complaints.find({"customer_id": user_id}))
+            active_reqs = sum(1 for r in user_reqs if r.get("status") not in ["Completed", "Resolved", "Rejected"])
+            resolved_reqs = sum(1 for r in user_reqs if r.get("status") in ["Completed", "Resolved"])
+            open_cmps = sum(1 for c in user_cmps if c.get("status") not in ["Resolved", "Closed"])
+            account_line = (
+                f"**Your Live Account Summary (`{user_id}`):**\n"
+                f"• **Your Service Requests:** **{len(user_reqs)}** total (**{active_reqs}** active, **{resolved_reqs}** resolved)\n"
+                f"• **Your Open Complaints:** **{open_cmps}** (out of **{len(user_cmps)}** total)"
+            )
+        else:
+            stats = StatsService.get_all_stats()
+            sr = stats["service_requests"]
+            cmp = stats["complaints"]
+            account_line = (
+                f"**Live System Service Registry ({role} View):**\n"
+                f"• **Total Service Requests:** **{sr['total']}** (**{sr['awaiting_acceptance']}** awaiting acceptance, **{sr['assigned_in_progress']}** assigned/in progress, **{sr['resolved']}** resolved)\n"
+                f"• **Total Complaints:** **{cmp['total']}** (**{cmp['awaiting_acceptance']}** open, **{cmp['resolved']}** resolved)"
+            )
+
+        return (
+            "### ⚡ Municipal Utility Services Available\n\n"
+            "UtilityAI supports **5 Utility Sectors** and **5 Core Service Request Workflows**:\n\n"
+            "**Utility Sectors (5):**\n"
+            "• **Electricity** · **Water** · **Gas** · **Telecom** · **Solid Waste**\n\n"
+            "**Service Workflows (5):**\n"
+            "1. **New Connection** (Domestic & Commercial)\n"
+            "2. **Name / Ownership Transfer**\n"
+            "3. **Temporary Disconnection**\n"
+            "4. **Load Change / Tariff Upgrade**\n"
+            "5. **Meter Inspection & Testing**\n\n"
+            f"{account_line}"
+        )
+
+    @staticmethod
     def get_contextual_action_buttons(q_lower: str, role: str) -> List[Dict[str, str]]:
         if role != "Customer":
             return []
@@ -2078,6 +2210,11 @@ Formatted Answer:"""
             return [{"text": "💧 Apply for Water Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"}]
         if any(k in q_lower for k in ["new connection", "electricity connection", "power connection"]):
             return [{"text": "⚡ Apply for New Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"}]
+        if any(k in q_lower for k in ["service", "services"]):
+            return [
+                {"text": "⚡ Apply for New Connection", "action": "SEND_MESSAGE", "target": "Apply for a new connection"},
+                {"text": "📋 Track My Request", "action": "SEND_MESSAGE", "target": "Track my request"}
+            ]
         if any(k in q_lower for k in ["billing", "bill", "complaint", "grievance", "outage"]):
             return [{"text": "⚠️ Lodge a Grievance", "action": "SEND_MESSAGE", "target": "I want to lodge a grievance"}]
         return []

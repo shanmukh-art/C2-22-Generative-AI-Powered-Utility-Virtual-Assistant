@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 load_dotenv(BASE_DIR.parent / ".env")
+load_dotenv(BASE_DIR.parent.parent / ".env")
 
 class Settings:
     PROJECT_NAME: str = "TechBharat AI CoE - Project C2-22: Utility Virtual Assistant"

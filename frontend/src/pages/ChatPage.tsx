@@ -96,6 +96,7 @@ export const ChatPage: React.FC<{ initialQuery?: string }> = ({ initialQuery }) 
       default:
         return [
           'Documents required for new connection',
+          'How many services?',
           'Apply for a new connection',
           'Name ownership transfer',
           'Temporary disconnection',
