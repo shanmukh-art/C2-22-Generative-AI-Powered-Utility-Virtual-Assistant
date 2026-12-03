@@ -114,7 +114,8 @@ class StatsService:
             "how to", "how do i", "how can i", "how does", "how long", "how much",
             "what to do", "what should i do", "procedure", "process", "steps to", "steps for",
             "fee", "fees", "cost", "charges", "deposit", "tariff slab", "grace period",
-            "safety", "rule", "rules", "guideline", "guidelines", "faq", "explain", "why is"
+            "safety", "rule", "rules", "guideline", "guidelines", "faq", "explain", "why is",
+            "can i", "should i", "sufficient", "enough"
         ]
         if any(m in lower for m in faq_markers):
             return None

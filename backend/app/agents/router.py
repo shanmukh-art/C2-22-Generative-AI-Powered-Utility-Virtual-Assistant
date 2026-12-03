@@ -731,7 +731,11 @@ class AgentQueryRouter:
                     f"{prompt_text}"
                 ),
                 "intent": "SR_COLLECT_DETAILS",
-                "action_buttons": [],
+                "action_buttons": [
+                    {"text": "🏠 3kW Single-Phase (1 Floor)", "action": "SEND_MESSAGE", "target": "Residential 3kW single-phase 1-floor connection"},
+                    {"text": "⚡ 5kW Single-Phase", "action": "SEND_MESSAGE", "target": "Residential 5kW single-phase connection"},
+                    {"text": "🏢 15kW Three-Phase", "action": "SEND_MESSAGE", "target": "Commercial 15kW three-phase connection"}
+                ] if req_t == "New Connection" else [],
                 "confidence": 1.0,
                 "latency_ms": int((time.time() - start_time) * 1000)
             }
@@ -1407,15 +1411,32 @@ class AgentQueryRouter:
         }
 
     @staticmethod
-    def is_informational_faq(lower: str) -> bool:
-        """Detect informational/FAQ questions so form wizards do not hijack user questions."""
+    def is_informational_faq(lower: str, trimmed: str = "") -> bool:
+        """Detect informational/FAQ or mid-flow clarifying questions so form wizards do not treat questions as form inputs."""
         live_db_phrases = [
             "assigned cases", "resolved cases", "pending complaints", "list all",
             "show all", "tickets awaiting", "critical incidents", "my requests", "my complaints",
-            "list documents", "list all knowledge base documents", "show knowledge base documents"
+            "list documents", "list all knowledge base documents", "show knowledge base documents",
+            "my assigned", "assigned jobs", "my jobs", "my dispatch"
         ]
         if any(p in lower for p in live_db_phrases):
             return False
+
+        # Never treat short step confirmations/cancellations as FAQ
+        if lower.strip() in {"confirm", "yes", "cancel", "abort", "none", "skip", "gps", "medium", "high", "critical", "low"}:
+            return False
+
+        t_clean = (trimmed or lower).strip()
+        if t_clean.endswith("?"):
+            return True
+
+        question_starters = [
+            "is ", "are ", "can ", "could ", "should ", "would ", "will ",
+            "do ", "does ", "did ", "which ", "what ", "why ", "how ",
+            "when ", "where ", "who ", "for one ", "for 1 ", "tell me ", "explain "
+        ]
+        if any(lower.startswith(p) for p in question_starters):
+            return True
 
         faq_indicators = [
             "what are", "what is", "what's", "which document", "which docs",
@@ -1425,6 +1446,7 @@ class AgentQueryRouter:
             "required to", "required for", "requried", "needed for", "needed to",
             "requirement", "requirements", "eligibility", "eligible", "criteria",
             "how to", "how do i", "how can i", "how does", "how long", "how much", "how many days",
+            "sufficient", "enough", "difference between",
             "fee", "fees", "cost", "charges", "deposit", "tariff slab",
             "timeline", "time taken", "sla", "duration", "grace period",
             "rule", "rules", "policy", "guideline", "guidelines", "safety",
@@ -1437,12 +1459,68 @@ class AgentQueryRouter:
         return any(k in lower for k in faq_indicators)
 
     @classmethod
+    def attach_paused_flow_reminder(cls, res: Dict[str, Any], user_id: str) -> Dict[str, Any]:
+        """When a user asks a clarifying question mid-wizard, preserve their progress and append a gentle resume prompt."""
+        if user_id in cls.active_service_request_flows:
+            flow = cls.active_service_request_flows[user_id]
+            step = flow.get("step")
+            req_type = flow.get("data", {}).get("request_type", "Service Request")
+            util = flow.get("data", {}).get("utility", "Electricity")
+
+            step_labels = {
+                "COLLECT_REQUEST_TYPE": ("Step 1 of 5: Application Type", [
+                    {"text": "⚡ New Connection", "action": "SEND_MESSAGE", "target": "New Connection"},
+                    {"text": "📝 Name Transfer", "action": "SEND_MESSAGE", "target": "Name Ownership Transfer"}
+                ]),
+                "COLLECT_UTILITY": ("Step 2 of 5: Utility Sector", [
+                    {"text": "Electricity", "action": "SEND_MESSAGE", "target": "Electricity"},
+                    {"text": "Water", "action": "SEND_MESSAGE", "target": "Water"},
+                    {"text": "Gas", "action": "SEND_MESSAGE", "target": "Gas"}
+                ]),
+                "COLLECT_LOCATION": ("Step 3 of 5: Premises Location", [
+                    {"text": "📍 Auto-Detect GPS", "action": "SEND_MESSAGE", "target": "GPS"},
+                    {"text": "Ward 12, Tech Zone", "action": "SEND_MESSAGE", "target": "Ward 12, Tech Zone"}
+                ]),
+                "COLLECT_DETAILS": ("Step 4 of 5: Application Details", [
+                    {"text": "🏠 3kW Single-Phase (1 Floor)", "action": "SEND_MESSAGE", "target": "Residential 3kW single-phase 1-floor connection"},
+                    {"text": "⚡ 5kW Single-Phase", "action": "SEND_MESSAGE", "target": "Residential 5kW single-phase connection"},
+                    {"text": "🏢 15kW Three-Phase", "action": "SEND_MESSAGE", "target": "Commercial 15kW three-phase connection"}
+                ] if req_type == "New Connection" and util == "Electricity" else []),
+                "COLLECT_PRIORITY": ("Step 5 of 5: Priority Level", [
+                    {"text": "Medium", "action": "SEND_MESSAGE", "target": "Medium"},
+                    {"text": "High", "action": "SEND_MESSAGE", "target": "High"}
+                ]),
+                "CONFIRMATION": ("Final Confirmation", [
+                    {"text": "✅ Confirm & Submit", "action": "SEND_MESSAGE", "target": "Confirm"}
+                ])
+            }
+            label, step_btns = step_labels.get(step, ("Current Step", []))
+            res["reply"] = (
+                res.get("reply", "")
+                + f"\n\n---\n📝 **Continuing your {req_type} ({label}):**\nReply with your selection/details whenever ready, or click **Cancel** to exit."
+            )
+            existing_btns = res.get("action_buttons") or []
+            res["action_buttons"] = step_btns + existing_btns + [{"text": "❌ Cancel Application", "action": "SEND_MESSAGE", "target": "Cancel"}]
+            return res
+
+        if user_id in cls.active_grievance_flows:
+            flow = cls.active_grievance_flows[user_id]
+            step = flow.get("step", "Current Step")
+            res["reply"] = (
+                res.get("reply", "")
+                + f"\n\n---\n📝 **Continuing your Grievance ({step}):**\nReply with your details whenever ready, or click **Cancel** to exit."
+            )
+            existing_btns = res.get("action_buttons") or []
+            res["action_buttons"] = existing_btns + [{"text": "❌ Cancel Grievance", "action": "SEND_MESSAGE", "target": "Cancel"}]
+        return res
+
+    @classmethod
     def route_and_execute(cls, query: str, user_id: str, role: str) -> Dict[str, Any]:
         start_time = time.time()
         trimmed = query.strip()
         lower = trimmed.lower()
         db = get_database()
-        is_faq = cls.is_informational_faq(lower)
+        is_faq = cls.is_informational_faq(lower, trimmed)
 
         # 0. Prompt Injection Protection
         injection_patterns = [
@@ -1468,10 +1546,8 @@ class AgentQueryRouter:
                 "latency_ms": int((time.time() - start_time) * 1000)
             }
 
-        # If user asks an informational/FAQ question, clear any stale wizard session so they get an answer
-        if is_faq:
-            cls.active_grievance_flows.pop(user_id, None)
-            cls.active_service_request_flows.pop(user_id, None)
+        # Note: If is_faq is True while in an active flow, DO NOT destroy the flow and DO NOT advance the step!
+        # Let the clarifying question get answered below and attach a resume reminder to the response.
 
         # -------------------------------------------------------------
         # 1. CONVERSATIONAL GRIEVANCE LODGING FLOW (Chatbot-exclusive)
@@ -2053,7 +2129,7 @@ class AgentQueryRouter:
         if specialized_faq and is_faq:
             cls.log_audit(user_id, role, "DEFAULT_UTILITY_FAQ", trimmed, specialized_faq["intent"], "SUCCESS")
             specialized_faq["latency_ms"] = int((time.time() - start_time) * 1000)
-            return specialized_faq
+            return cls.attach_paused_flow_reminder(specialized_faq, user_id)
 
         # -------------------------------------------------------------
         # GROUNDED RAG KNOWLEDGE RETRIEVAL (Strict Visibility Filter)
@@ -2066,7 +2142,7 @@ class AgentQueryRouter:
             faq_fallback = cls.get_default_faq_response(trimmed, role)
             if faq_fallback:
                 faq_fallback["latency_ms"] = int((time.time() - start_time) * 1000)
-                return faq_fallback
+                return cls.attach_paused_flow_reminder(faq_fallback, user_id)
 
             # Invoke OpenRouter / Gemini API with live RBAC-scoped utility & account context
             ai_prompt = f"""You are UtilityAI, the official Generative AI Assistant for TechBharat Municipal Utilities (Project C2-22).
@@ -2074,7 +2150,7 @@ Answer the user's question clearly, helpfully, and strictly grounded in the LIVE
 Rules:
 1. Respect RBAC strictly: Customers may only see their own account stats and public SOPs; never reveal other customers' IDs or internal SCADA telemetry to a Customer.
 2. Never invent fake ticket IDs (SRXXXXXX / CMPXXXXXX), fake counts, or unverified phone numbers.
-3. If the question asks about utilities, services, your capabilities, or the user's live counts/status shown below, give a concise, structured answer.
+3. If the question asks about utilities, services, electrical phase/load guidance, your capabilities, or the user's live counts/status shown below, give a concise, structured answer.
 4. ONLY if the question is completely unrelated to utilities, municipal services, or this portal (for example: world capitals, sports, coding homework), reply strictly with: "I don't have that information in the approved utility documentation. Please contact utility customer support at 1800-UTILITY."
 
 {live_ctx}
@@ -2089,7 +2165,7 @@ Formatted Answer:"""
             svc_fallback = cls.format_services_and_counts_answer(trimmed, user_id, role)
 
             if ai_answer and not ai_answer.lower().startswith("i don't have that information"):
-                return {
+                return cls.attach_paused_flow_reminder({
                     "reply": ai_answer,
                     "intent": "AI_GENERATED_ANSWER",
                     "citations": [{"document_id": "UTILITYAI_LIVE", "document_name": "UtilityAI Live Context & SOPs", "page_number": 1, "text_snippet": "Grounded on live account state & approved utility catalog", "confidence": 0.95, "scope": "public"}],
@@ -2097,10 +2173,10 @@ Formatted Answer:"""
                     "action_buttons": cls.get_contextual_action_buttons(lower, role),
                     "confidence": 0.95,
                     "latency_ms": int((time.time() - start_time) * 1000)
-                }
+                }, user_id)
 
             if svc_fallback:
-                return {
+                return cls.attach_paused_flow_reminder({
                     "reply": svc_fallback,
                     "intent": "UTILITY_SERVICES_INFO",
                     "citations": [{"document_id": "UTILITY_CATALOG", "document_name": "Utility Services & Live Account Registry", "page_number": 1, "text_snippet": "5 utility sectors, 5 service types, and live MongoDB counts", "confidence": 1.0, "scope": "public"}],
@@ -2108,9 +2184,9 @@ Formatted Answer:"""
                     "action_buttons": cls.get_contextual_action_buttons("new connection " + lower, role),
                     "confidence": 1.0,
                     "latency_ms": int((time.time() - start_time) * 1000)
-                }
+                }, user_id)
 
-            return {
+            return cls.attach_paused_flow_reminder({
                 "reply": "I don't have that information in the approved utility documentation. Please contact utility customer support at 1800-UTILITY or submit a formal inquiry.",
                 "intent": "LOW_CONFIDENCE_FALLBACK",
                 "citations": [],
@@ -2121,7 +2197,7 @@ Formatted Answer:"""
                 ],
                 "confidence": 0.2,
                 "latency_ms": int((time.time() - start_time) * 1000)
-            }
+            }, user_id)
 
         chunks = rag_res.get("chunks", [])
         top_chunks = chunks[:2] if len(chunks) >= 2 else chunks
@@ -2174,7 +2250,7 @@ Formatted Answer:"""
 
         action_buttons = cls.get_contextual_action_buttons(lower, role)
 
-        return {
+        return cls.attach_paused_flow_reminder({
             "reply": answer,
             "intent": "KNOWLEDGE_RAG",
             "citations": clean_citations,
@@ -2182,7 +2258,7 @@ Formatted Answer:"""
             "action_buttons": action_buttons,
             "confidence": chunks[0]["confidence"] if chunks else 0.95,
             "latency_ms": int((time.time() - start_time) * 1000)
-        }
+        }, user_id)
 
     @staticmethod
     def build_live_context(user_id: str, role: str) -> str:
@@ -2193,6 +2269,7 @@ Formatted Answer:"""
             "- 5 Utility Sectors: Electricity, Water, Gas, Telecom, Solid Waste",
             "- 5 Service Request Types: 1) New Connection, 2) Name / Ownership Transfer, 3) Temporary Disconnection, 4) Load Change / Tariff Upgrade, 5) Meter Inspection & Testing",
             "- Citizen Actions Supported in Chat: Apply for any service request above, Lodge a Grievance, Track Request/Complaint Status, View Live Technician GPS, Billing & Outage Help",
+            "- Electricity Phase & Load Guidelines (DOC001): Single-Phase (230V, up to 5 kW) is sufficient for a 1-floor residential home with lights, fans, fridge, TV, washing machine, and 1-2 ACs. Three-Phase (415V, above 5-7 kW) is recommended for multi-floor homes, 3+ ACs simultaneously, heavy motors/lifts, EV fast chargers, or commercial premises.",
             "- Toll-Free Helpline: 1800-UTILITY"
         ]
 
@@ -2387,6 +2464,14 @@ Formatted Answer:"""
     @classmethod
     def format_deterministic_answer(cls, query: str, chunks: List[Dict[str, Any]]) -> str:
         q_lower = query.lower()
+
+        if any(k in q_lower for k in ["single phase", "single-phase", "1 phase", "1-phase", "three phase", "three-phase", "3 phase", "3-phase", "one phase", "one floor", "1 floor"]):
+            return (
+                "### ⚡ Single-Phase vs Three-Phase Connection Guide (`DOC001`)\n\n"
+                "• **Yes — Single-Phase (230V, up to 5 kW) is normally sufficient for 1 floor:** Ideal for a standard single-floor residential home running lights, ceiling fans, TV, refrigerator, washing machine, and 1–2 ACs.\n"
+                "• **When to choose Three-Phase (415V, above 5–7 kW):** Recommended if your total load exceeds **5–7 kW** — such as multi-floor buildings, running 3+ ACs simultaneously, heavy water pumps/lifts, EV fast chargers, or commercial setups.\n"
+                "• **Inspection Check:** During the **48–72 hour** site feasibility review, our field engineer will also confirm load balance and meter capacity for your premises."
+            )
 
         if any(k in q_lower for k in ["ownership transfer", "name transfer", "transfer ownership", "change name"]):
             return cls.get_specialized_service_faq(q_lower)["reply"]
