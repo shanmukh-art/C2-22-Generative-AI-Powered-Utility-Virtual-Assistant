@@ -1930,6 +1930,8 @@ class AgentQueryRouter:
                 cls.log_audit(user_id, role, "OPERATIONAL_SUMMARY", "operational_logs", "Generated staff summary", "SUCCESS")
                 stats = StatsService.get_all_stats()
                 inc = stats["incidents"]
+                sr = stats["service_requests"]
+                cmp = stats["complaints"]
                 today_date = stats["date"]
                 return {
                     "reply": (
@@ -1937,7 +1939,9 @@ class AgentQueryRouter:
                         f"• **Total Incidents:** **{inc['total']}** incidents recorded across municipal network\n"
                         f"• **Active Outages:** **{inc['active_outages']}** active outages across metropolitan wards\n"
                         f"• **Critical Incidents:** **{inc['critical']}** critical faults under active field dispatch\n"
-                        f"• **Resolved Today:** **{inc['resolved_today']}** issues resolved with verified clearance\n\n"
+                        f"• **Resolved Today:** **{inc['resolved_today']}** issues resolved with verified clearance\n"
+                        f"• **Service Requests:** **{sr['total']}** total (**{sr['awaiting_acceptance']}** awaiting intake, **{sr['assigned_in_progress']}** assigned/in progress, **{sr['resolved']}** resolved)\n"
+                        f"• **Citizen Complaints:** **{cmp['total']}** total (**{cmp['awaiting_acceptance']}** awaiting review, **{cmp['assigned_in_progress']}** investigating, **{cmp['resolved']}** resolved)\n\n"
                         f"High-voltage safety lockouts and line maintenance protocols are actively enforced across all active zones."
                     ),
                     "intent": "EMPLOYEE_OPS_SUMMARY",

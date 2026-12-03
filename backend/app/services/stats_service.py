@@ -46,9 +46,14 @@ class StatsService:
             "severity": {"$in": ["Critical", "critical"]},
             "status": {"$nin": cls.STATUS_RESOLVED}
         })
+        major_incidents = db.operational_logs.count_documents({
+            "severity": {"$in": ["Major", "major", "High", "high"]},
+            "status": {"$nin": cls.STATUS_RESOLVED}
+        })
         resolved_today = db.operational_logs.count_documents({
             "status": {"$in": cls.STATUS_RESOLVED}
         })
+        minor_incidents = max(total_incidents - critical_incidents - major_incidents, 0)
 
         # 2. Service Requests
         total_requests = db.service_requests.count_documents({})
@@ -81,6 +86,8 @@ class StatsService:
                 "total": total_incidents,
                 "active_outages": active_outages,
                 "critical": critical_incidents,
+                "major": major_incidents,
+                "minor": minor_incidents,
                 "resolved_today": resolved_today
             },
             "service_requests": {
