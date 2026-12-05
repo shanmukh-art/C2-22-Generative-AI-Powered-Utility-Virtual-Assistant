@@ -2148,14 +2148,12 @@ class AgentQueryRouter:
                 faq_fallback["latency_ms"] = int((time.time() - start_time) * 1000)
                 return cls.attach_paused_flow_reminder(faq_fallback, user_id)
 
-            # Invoke OpenRouter / Gemini API with live RBAC-scoped utility & account context
-            ai_prompt = f"""You are UtilityAI, the official Generative AI Assistant for TechBharat Municipal Utilities (Project C2-22).
-Answer the user's question clearly, helpfully, and strictly grounded in the LIVE UTILITY & ACCOUNT CONTEXT below.
-Rules:
-1. Respect RBAC strictly: Customers may only see their own account stats and public SOPs; never reveal other customers' IDs or internal SCADA telemetry to a Customer.
-2. Never invent fake ticket IDs (SRXXXXXX / CMPXXXXXX), fake counts, or unverified phone numbers.
-3. If the question asks about utilities, services, electrical phase/load guidance, your capabilities, or the user's live counts/status shown below, give a concise, structured answer.
-4. ONLY if the question is completely unrelated to utilities, municipal services, or this portal (for example: world capitals, sports, coding homework), reply strictly with: "I don't have that information in the approved utility documentation. Please contact utility customer support at 1800-UTILITY."
+            # Invoke Google Gemini / OpenRouter API in ChatGPT style with live RBAC-scoped utility & account context
+            ai_prompt = f"""You are UtilityAI, an intelligent, conversational AI assistant (like ChatGPT) for TechBharat Municipal Utilities (Project C2-22).
+How to answer:
+1. If the user asks about their service requests, complaints, counts, or status, use ONLY the exact live facts from LIVE UTILITY & ACCOUNT CONTEXT below (never invent fake ticket IDs or fake counts).
+2. Respect RBAC strictly: Customers may only see their own account stats and public SOPs; never reveal other customers' IDs or internal SCADA telemetry to a Customer.
+3. If the answer is NOT in the utility documents (for example: general utility/technical knowledge, comparisons like single-phase vs three-phase, general advice, or general questions), answer naturally, clearly, and thoroughly like ChatGPT — formatted cleanly with short headings and bullet points.
 
 {live_ctx}
 
@@ -2163,16 +2161,16 @@ USER ROLE: {role} | USER ID: {user_id}
 USER QUESTION:
 {trimmed}
 
-Formatted Answer:"""
+Answer:"""
 
-            ai_answer = cls.call_llm(ai_prompt)
             svc_fallback = cls.format_services_and_counts_answer(trimmed, user_id, role)
+            ai_answer = cls.call_llm(ai_prompt)
 
             if ai_answer and not ai_answer.lower().startswith("i don't have that information"):
                 return cls.attach_paused_flow_reminder({
                     "reply": ai_answer,
                     "intent": "AI_GENERATED_ANSWER",
-                    "citations": [{"document_id": "UTILITYAI_LIVE", "document_name": "UtilityAI Live Context & SOPs", "page_number": 1, "text_snippet": "Grounded on live account state & approved utility catalog", "confidence": 0.95, "scope": "public"}],
+                    "citations": [{"document_id": "UTILITYAI_LIVE", "document_name": "UtilityAI Gemini Generative AI + Live DB", "page_number": 1, "text_snippet": "ChatGPT-style AI response grounded on live account state", "confidence": 0.95, "scope": "public"}],
                     "cards": [],
                     "action_buttons": cls.get_contextual_action_buttons(lower, role),
                     "confidence": 0.95,
@@ -2210,31 +2208,35 @@ Formatted Answer:"""
             for c in top_chunks
         ])
 
-        llm_prompt = f"""You are the official Utility Virtual Assistant for TechBharat (Project C2-22).
-Answer the user's question clearly, concisely, and strictly grounded in the verified utility context and live account summary below.
-If the answer cannot be found in the context and is unrelated to municipal utility services, respond strictly with: "I don't have that information in the approved utility documentation. Please contact utility customer support."
+        llm_prompt = f"""You are UtilityAI, an intelligent, conversational AI assistant (like ChatGPT) for TechBharat Municipal Utilities (Project C2-22).
+How to answer:
+1. If the user asks about their service requests, complaints, counts, or status, use ONLY the exact facts from LIVE UTILITY & ACCOUNT CONTEXT below (never invent fake ticket IDs or fake numbers).
+2. If the answer is covered in VERIFIED UTILITY CONTEXT (SOPs/PDFs), use those exact rules, required documents, and SLAs.
+3. If the specific answer is NOT inside the PDF documents (for example: comparing single-phase vs three-phase, technical explanations, power saving tips, or general follow-up questions), answer clearly, helpfully, and thoroughly like ChatGPT using your general knowledge — formatted with clean headings and bullet points.
+4. Respect RBAC strictly: never reveal another customer's tickets or internal SCADA data to a Customer.
 
 VERIFIED UTILITY CONTEXT:
 {context_str}
 
 {live_ctx}
 
+USER ROLE: {role} | USER ID: {user_id}
 USER QUESTION:
 {trimmed}
 
-Formatted Answer:"""
+Answer:"""
 
-        answer = cls.call_llm(llm_prompt)
+        svc_fallback = cls.format_services_and_counts_answer(trimmed, user_id, role)
+        if svc_fallback and any(k in lower for k in ["how many", "applied", "my electricity", "my water", "my gas"]):
+            answer = cls.call_llm(llm_prompt) or svc_fallback
+        else:
+            answer = cls.call_llm(llm_prompt)
         if not answer or answer.lower().startswith("i don't have that information"):
-            det = cls.format_deterministic_answer(trimmed, chunks)
-            if not det.lower().startswith("i don't have that information"):
-                answer = det
+            if svc_fallback:
+                answer = svc_fallback
             else:
-                svc_fallback = cls.format_services_and_counts_answer(trimmed, user_id, role)
-                if svc_fallback:
-                    answer = svc_fallback
-                elif not answer:
-                    answer = det
+                det = cls.format_deterministic_answer(trimmed, chunks)
+                answer = det
 
         clean_citations = []
         for c in rag_res.get("citations", []):
@@ -2278,14 +2280,35 @@ Formatted Answer:"""
         ]
 
         if role == "Customer":
-            user_reqs = list(db.service_requests.find({"customer_id": user_id}))
-            user_cmps = list(db.complaints.find({"customer_id": user_id}))
+            user_reqs = list(db.service_requests.find({"customer_id": user_id}).sort("created_at", -1))
+            user_cmps = list(db.complaints.find({"customer_id": user_id}).sort("created_at", -1))
             active_reqs = sum(1 for r in user_reqs if r.get("status") not in ["Completed", "Resolved", "Rejected"])
             resolved_reqs = sum(1 for r in user_reqs if r.get("status") in ["Completed", "Resolved"])
             open_cmps = sum(1 for c in user_cmps if c.get("status") not in ["Resolved", "Closed"])
+
+            # Per-utility breakdown for exact answers ("how many electricity services did I apply for?")
+            req_by_util: Dict[str, int] = {}
+            for r in user_reqs:
+                u = (r.get("utility") or "Electricity").strip()
+                req_by_util[u] = req_by_util.get(u, 0) + 1
+            cmp_by_util: Dict[str, int] = {}
+            for c in user_cmps:
+                u = (c.get("utility") or "Electricity").strip()
+                cmp_by_util[u] = cmp_by_util.get(u, 0) + 1
+
             lines.append(f"LIVE ACCOUNT STATS FOR CUSTOMER {user_id}:")
             lines.append(f"- Service Requests: {len(user_reqs)} total ({active_reqs} active, {resolved_reqs} resolved)")
+            if req_by_util:
+                lines.append("- Service Requests by Utility: " + ", ".join(f"{k}: {v}" for k, v in req_by_util.items()))
+            if user_reqs:
+                req_items = [
+                    f"{r.get('request_id')} ({r.get('utility', 'Electricity')} - {r.get('request_type', 'Service')}: {r.get('status', 'Submitted')})"
+                    for r in user_reqs[:10]
+                ]
+                lines.append("- Customer's Recent Service Requests: " + "; ".join(req_items))
             lines.append(f"- Complaints / Grievances: {len(user_cmps)} total ({open_cmps} open)")
+            if cmp_by_util:
+                lines.append("- Complaints by Utility: " + ", ".join(f"{k}: {v}" for k, v in cmp_by_util.items()))
         else:
             stats = StatsService.get_all_stats()
             inc = stats["incidents"]
@@ -2303,21 +2326,45 @@ Formatted Answer:"""
         """Deterministic grounded response for 'how many services' / service catalog / live count queries."""
         q_lower = query.lower()
         is_service_query = any(k in q_lower for k in [
-            "how many service", "how many services", "what services", "which services",
-            "available services", "utility services", "types of service", "list services",
-            "how many request", "how many complaint", "service offered", "services offered",
-            "services available", "services provided"
+            "how many service", "how many services", "how many sercices", "how many servis",
+            "applied for", "services i applied", "sercices i applied", "i applied for",
+            "what services", "which services", "available services", "utility services",
+            "types of service", "list services", "how many request", "how many complaint",
+            "service offered", "services offered", "services available", "services provided"
         ])
         if not is_service_query:
             return None
 
+        target_util = None
+        if any(k in q_lower for k in ["electricity", "power", "electric"]): target_util = "Electricity"
+        elif "water" in q_lower: target_util = "Water"
+        elif "gas" in q_lower: target_util = "Gas"
+        elif any(k in q_lower for k in ["telecom", "broadband", "fiber"]): target_util = "Telecom"
+        elif any(k in q_lower for k in ["waste", "sanitation"]): target_util = "Solid Waste"
+
         db = get_database()
         if role == "Customer":
-            user_reqs = list(db.service_requests.find({"customer_id": user_id}))
+            user_reqs = list(db.service_requests.find({"customer_id": user_id}).sort("created_at", -1))
             user_cmps = list(db.complaints.find({"customer_id": user_id}))
             active_reqs = sum(1 for r in user_reqs if r.get("status") not in ["Completed", "Resolved", "Rejected"])
             resolved_reqs = sum(1 for r in user_reqs if r.get("status") in ["Completed", "Resolved"])
             open_cmps = sum(1 for c in user_cmps if c.get("status") not in ["Resolved", "Closed"])
+
+            if target_util:
+                util_reqs = [r for r in user_reqs if (r.get("utility") or "").lower() == target_util.lower()]
+                util_active = sum(1 for r in util_reqs if r.get("status") not in ["Completed", "Resolved", "Rejected"])
+                util_resolved = sum(1 for r in util_reqs if r.get("status") in ["Completed", "Resolved"])
+                req_lines = "\n".join([
+                    f"• **{r.get('request_id')}** — {r.get('request_type', 'Service')} ({r.get('status', 'Submitted')})"
+                    for r in util_reqs[:6]
+                ]) or "• No applications found under this utility yet."
+                return (
+                    f"### ⚡ Your {target_util} Service Applications (`{user_id}`)\n\n"
+                    f"You have applied for **{len(util_reqs)}** **{target_util}** service request(s) "
+                    f"(**{util_active}** active, **{util_resolved}** resolved), out of **{len(user_reqs)}** total requests across all utilities:\n\n"
+                    f"{req_lines}"
+                )
+
             account_line = (
                 f"**Your Live Account Summary (`{user_id}`):**\n"
                 f"• **Your Service Requests:** **{len(user_reqs)}** total (**{active_reqs}** active, **{resolved_reqs}** resolved)\n"
@@ -2554,15 +2601,12 @@ Formatted Answer:"""
 
         if chunks and len(chunks) > 0:
             snippet = chunks[0].get("text_snippet", "")
-            snippet = re.sub(r'Document ID:.*?(?=\d+\.|\n\n|$)', '', snippet, flags=re.DOTALL)
-            lines = [l.strip() for l in snippet.split("\n") if len(l.strip()) > 10 and not l.strip().startswith("Document ID")]
-            bullets = []
-            for line in lines[:4]:
-                clean_line = re.sub(r'^[\d\.\-\*a-zA-Z\)]+\s*', '', line)
-                if clean_line:
-                    bullets.append(f"• {clean_line[:140]}")
-            if bullets:
-                return f"Regarding **{query.strip()}**:\n\n" + "\n".join(bullets)
+            # Strip raw header prefixes so we never dump truncated document metadata
+            cleaned = re.sub(r'^.*?(?:Scope:\s*[^\n\|]+\s*\|?\s*)', '', snippet, flags=re.IGNORECASE).strip()
+            cleaned = re.sub(r'TECHBHARAT ELECTRICITY [A-Z\s&]+SOP[:\s]*', '', cleaned).strip()
+            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', cleaned) if len(s.strip()) > 25]
+            if sentences:
+                return f"### 📄 From Approved Documentation ({chunks[0].get('document_name', 'Utility SOP')})\n\n" + "\n".join(f"• {s}" for s in sentences[:4])
 
         return "I don't have that information in the approved utility documentation. Please contact utility customer support at 1800-UTILITY."
 
@@ -2593,11 +2637,11 @@ Formatted Answer:"""
                         json={
                             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                             "generationConfig": {
-                                "temperature": 0.2,
-                                "maxOutputTokens": 450,
+                                "temperature": 0.3,
+                                "maxOutputTokens": 800,
                             },
                         },
-                        timeout=12.0,
+                        timeout=20.0,
                     )
                     if response.status_code == 200:
                         data = response.json()
