@@ -80,7 +80,7 @@ class SettingsService:
         # Never returns secrets (rule 3 & H)
         return [
             {
-                "name": "OpenAI / OpenRouter API",
+                "name": "Google Gemini / LLM API",
                 "status": "Configured & Active" if settings.OPENAI_API_KEY else "Demo Mode (Mock Synthesis)",
                 "demo_mode": settings.DEMO_MODE,
                 "configured": bool(settings.OPENAI_API_KEY),

@@ -2568,10 +2568,52 @@ Formatted Answer:"""
 
     @classmethod
     def call_llm(cls, prompt: str) -> Optional[str]:
-        api_key = settings.OPENAI_API_KEY
+        api_key = (settings.OPENAI_API_KEY or "").strip()
         if not api_key:
             return None
 
+        # Native Google Gemini API support for Google API keys (AQ.* / AIza*)
+        is_google_key = api_key.startswith("AQ.") or api_key.startswith("AIza") or "generativelanguage.googleapis.com" in (settings.OPENAI_BASE_URL or "")
+        if is_google_key:
+            configured = (settings.OPENAI_MODEL or "gemini-3.5-flash-lite").replace("google/", "")
+            google_candidates: List[str] = []
+            for m in ["gemini-3.5-flash-lite", configured, "gemini-flash-latest", "gemini-3-flash-preview"]:
+                if m and m not in google_candidates and m != "gemini-2.5-flash":
+                    google_candidates.append(m)
+
+            base = "https://generativelanguage.googleapis.com/v1beta"
+            for model in google_candidates:
+                try:
+                    response = requests.post(
+                        f"{base}/models/{model}:generateContent",
+                        headers={
+                            "x-goog-api-key": api_key,
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                            "generationConfig": {
+                                "temperature": 0.2,
+                                "maxOutputTokens": 450,
+                            },
+                        },
+                        timeout=12.0,
+                    )
+                    if response.status_code == 200:
+                        data = response.json()
+                        cands = data.get("candidates") or []
+                        if cands:
+                            parts = (cands[0].get("content") or {}).get("parts") or []
+                            text = "".join(p.get("text", "") for p in parts).strip()
+                            if text:
+                                return text
+                    else:
+                        print(f"Gemini [{model}] status {response.status_code}: {response.text[:180]}")
+                except Exception as e:
+                    print(f"Gemini [{model}] call exception: {e}")
+            return None
+
+        # OpenRouter / OpenAI-compatible fallback for sk-or-* / sk-* keys
         candidates = [
             settings.OPENAI_MODEL,
             "google/gemini-flash-1.5"

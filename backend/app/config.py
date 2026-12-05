@@ -17,9 +17,9 @@ class Settings:
     DEMO_MODE: bool = os.getenv("DEMO_MODE", "false").lower() in ("true", "1", "yes")
 
     # AI / LLM Configuration
-    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY", "")
-    OPENAI_BASE_URL: str = os.getenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
-    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL") or os.getenv("OPENROUTER_MODEL", "google/gemini-2.5-flash")
+    OPENAI_API_KEY: str = os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY", "")
+    OPENAI_BASE_URL: str = os.getenv("OPENAI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
+    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL") or os.getenv("OPENROUTER_MODEL", "gemini-3.5-flash-lite")
     OPENAI_EMBEDDING_MODEL: str = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 
     # Security & Auth
