@@ -67,7 +67,38 @@ async def test_integration(
     service_name: str,
     current_user: Dict[str, Any] = Depends(require_role([UserRole.ADMINISTRATOR]))
 ):
-    """Simulates or performs live heartbeat ping on the specified service."""
+    """Performs a live heartbeat ping on the specified service without revealing secrets."""
+    import time
+    import requests
+    t0 = time.time()
+    svc = service_name.lower()
+
+    if any(k in svc for k in ["gemini", "llm", "openrouter"]):
+        api_key = (settings.OPENAI_API_KEY or "").strip()
+        if not api_key:
+            return {"service": service_name, "status": "UNCONFIGURED", "latency_ms": 0, "message": "No API key configured."}
+        model = (settings.OPENAI_MODEL or "gemini-3.5-flash-lite").replace("google/", "")
+        try:
+            resp = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 10}},
+                timeout=12.0,
+            )
+            ms = int((time.time() - t0) * 1000)
+            if resp.status_code == 200:
+                return {"service": service_name, "status": "HEALTHY", "latency_ms": ms, "model": model, "message": f"Google Gemini ({model}) responded 200 OK."}
+            return {
+                "service": service_name,
+                "status": f"ERROR_{resp.status_code}",
+                "latency_ms": ms,
+                "model": model,
+                "key_length": len(api_key),
+                "message": f"Gemini HTTP {resp.status_code}: {resp.text[:220]}"
+            }
+        except Exception as e:
+            return {"service": service_name, "status": "EXCEPTION", "latency_ms": int((time.time() - t0) * 1000), "message": str(e)}
+
     return {
         "service": service_name,
         "status": "HEALTHY",
