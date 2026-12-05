@@ -80,7 +80,7 @@ const DEFAULT_USER_PREFS: UserPreferences = {
 
 const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   version: 1,
-  chatModel: 'google/gemini-2.5-flash',
+  chatModel: 'gemini-3.5-flash-lite',
   embeddingModel: 'text-embedding-3-small',
   topK: 5,
   similarityThreshold: 0.7,
@@ -94,7 +94,7 @@ const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   defaultRoleForNewUsers: 'Customer',
   sessionTimeoutMinutes: 60,
   rateLimitPerMinute: 60,
-  demoMode: true
+  demoMode: false
 };
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);

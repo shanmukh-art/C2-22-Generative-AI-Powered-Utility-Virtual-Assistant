@@ -135,20 +135,16 @@ export const knowledgeApi = {
     return res.data;
   },
   uploadDocument: async (file: File, meta?: { category?: string; visibility?: string; utility?: string; role?: string }) => {
-    let content = '';
-    try {
-      content = await file.text();
-    } catch {
-      content = `[Official Utility Document: ${file.name}] Operational standard operating procedure. Category: ${meta?.category || 'SOP'}. Target: ${meta?.visibility || 'public'}. File Size: ${(file.size / 1024).toFixed(1)} KB.`;
-    }
-    if (!content.trim()) {
-      content = `[Official Utility Document: ${file.name}] Operational standard operating procedure for municipal utility grid. Category: ${meta?.category || 'SOP'}.`;
-    }
-    const res = await client.post('/knowledge/ingest', {
-      document_id: `DOC_UPL_${Date.now()}`,
+    const base64Data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read file'));
+      reader.readAsDataURL(file);
+    });
+    const res = await client.post('/knowledge/upload', {
+      filename: file.name,
+      file_base64: base64Data,
       title: file.name,
-      content: content,
-      text_content: content,
       scope: (meta?.visibility || 'public').toLowerCase(),
       utility: meta?.utility || (meta?.category === 'Tariff Schedule' ? 'Electricity' : 'Electricity'),
       version: '2026.1'
@@ -204,6 +200,25 @@ export const adminApi = {
     data: { is_active: boolean; reason?: string }
   ): Promise<{ success: boolean; message: string; user: User }> => {
     const res = await client.patch(`/admin/users/${userId}/status`, data);
+    return res.data;
+  }
+};
+
+export const settingsApi = {
+  getSystemSettings: async () => {
+    const res = await client.get('/settings/system');
+    return res.data;
+  },
+  updateSystemSettings: async (payload: any) => {
+    const res = await client.put('/settings/system', payload);
+    return res.data;
+  },
+  getIntegrations: async () => {
+    const res = await client.get('/settings/integrations');
+    return res.data;
+  },
+  testIntegration: async (serviceName: string) => {
+    const res = await client.post(`/settings/integrations/${encodeURIComponent(serviceName)}/test`);
     return res.data;
   }
 };

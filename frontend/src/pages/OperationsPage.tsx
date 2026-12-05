@@ -928,7 +928,7 @@ export const OperationsPage: React.FC = () => {
               <div className="bg-slate-800/80 rounded-xl p-5 border border-slate-700 space-y-3">
                 <div className="flex items-center justify-between text-xs text-indigo-300 border-b border-slate-700/80 pb-2">
                   <span className="font-semibold">AI Generated Executive Incident Briefing • {summaryDate}</span>
-                  <span className="px-2 py-0.5 rounded bg-indigo-900/60 text-indigo-200 font-mono text-[10px]">OpenRouter LLM</span>
+                  <span className="px-2 py-0.5 rounded bg-indigo-900/60 text-indigo-200 font-mono text-[10px]">Google Gemini AI</span>
                 </div>
                 <div className="text-xs leading-relaxed text-slate-200 whitespace-pre-wrap font-sans">
                   {aiSummary}

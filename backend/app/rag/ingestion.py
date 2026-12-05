@@ -6,6 +6,33 @@ import fitz # PyMuPDF
 
 class PDFIngestionPipeline:
     @staticmethod
+    def is_corrupted_binary(text: str) -> bool:
+        """Detects raw binary PDF streams or replacement-character garbage."""
+        if not text:
+            return False
+        binary_markers = ["%PDF-", "endobj", "/ToUnicode", "/FlateDecode", "/BaseFont"]
+        marker_hits = sum(1 for m in binary_markers if m in text)
+        replacement_count = text.count("\ufffd")
+        return marker_hits >= 2 or replacement_count >= 5
+
+    @staticmethod
+    def extract_text_from_bytes(pdf_bytes: bytes) -> List[Dict[str, Any]]:
+        """Extracts text from each page of in-memory PDF bytes using PyMuPDF."""
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        pages_content = []
+        for page_idx in range(len(doc)):
+            page = doc[page_idx]
+            text = page.get_text("text")
+            cleaned_text = PDFIngestionPipeline.clean_text(text)
+            if cleaned_text:
+                pages_content.append({
+                    "page_number": page_idx + 1,
+                    "text": cleaned_text
+                })
+        doc.close()
+        return pages_content
+
+    @staticmethod
     def extract_text_with_pages(pdf_path: str) -> List[Dict[str, Any]]:
         """
         Extracts text from each page of a PDF document using PyMuPDF.

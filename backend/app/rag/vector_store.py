@@ -54,7 +54,11 @@ class KnowledgeVectorStore:
         # 3. Load dynamically uploaded documents from MongoDB
         custom_docs = list(db.knowledge_documents.find({}))
         for d in custom_docs:
-            chunks = PDFIngestionPipeline.chunk_text(d.get("content", ""))
+            raw_content = d.get("content", "")
+            if PDFIngestionPipeline.is_corrupted_binary(raw_content):
+                print(f"⚠️ Skipping corrupted binary document in vector store: {d.get('document_id')} ({d.get('title')})")
+                continue
+            chunks = PDFIngestionPipeline.chunk_text(PDFIngestionPipeline.clean_text(raw_content))
             for idx, c in enumerate(chunks):
                 self.chunks.append({
                     "chunk_id": f"{d.get('document_id')}_c{idx+1}",
