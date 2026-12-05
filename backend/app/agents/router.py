@@ -2081,7 +2081,7 @@ class AgentQueryRouter:
                         "### ⚙️ System & Ingestion Telemetry\n\n"
                         "• **Grounded Vector Store:** 6 standard document chunks active across Public, Internal, and Admin scopes\n"
                         "• **Active Cloud Database:** MongoDB Atlas replica-set connected with TLS encryption\n"
-                        "• **LLM Model:** `google/gemini-2.5-flash` with deterministic grounded fallback\n"
+                        f"• **LLM Model:** `{settings.OPENAI_MODEL}` with ChatGPT-style generative AI & deterministic grounded fallback\n"
                         "• **Rate Limiting:** Active (30 requests/minute/user window)"
                     ),
                     "intent": "ADMIN_SYSTEM_STATUS",

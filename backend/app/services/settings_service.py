@@ -15,8 +15,9 @@ class SettingsService:
         if not user_setting:
             default_prefs = UserPreferencesSchema().model_dump()
             default_prefs["user_id"] = user_id
-            db.user_settings.insert_one(default_prefs)
+            db.user_settings.insert_one(dict(default_prefs))
             return default_prefs
+        user_setting.pop("_id", None)
         return user_setting
 
     @classmethod
@@ -27,12 +28,14 @@ class SettingsService:
         current.update(new_prefs)
         current["user_id"] = user_id
         current["updated_at"] = datetime.now().isoformat()
-        db.user_settings.update_one({"user_id": user_id}, {"$set": current}, upsert=True)
+        current.pop("_id", None)
+        db.user_settings.update_one({"user_id": user_id}, {"$set": dict(current)}, upsert=True)
         return current
 
     @classmethod
     def get_system_settings(cls) -> Dict[str, Any]:
         if cls._system_cache is not None:
+            cls._system_cache.pop("_id", None)
             return cls._system_cache
 
         db = get_database()
@@ -44,9 +47,14 @@ class SettingsService:
                 embedding_model=settings.OPENAI_EMBEDDING_MODEL
             ).model_dump()
             default_sys["updated_at"] = datetime.now().isoformat()
-            db.system_settings.insert_one(default_sys)
+            db.system_settings.insert_one(dict(default_sys))
             cls._system_cache = default_sys
             return default_sys
+        sys_settings.pop("_id", None)
+        # Keep active configured Gemini model synchronized
+        if not sys_settings.get("chat_model") or "gemini-2.5-flash" in str(sys_settings.get("chat_model")):
+            sys_settings["chat_model"] = settings.OPENAI_MODEL
+            db.system_settings.update_one({}, {"$set": {"chat_model": settings.OPENAI_MODEL}})
         cls._system_cache = sys_settings
         return sys_settings
 
@@ -54,13 +62,13 @@ class SettingsService:
     def update_system_settings(cls, new_settings: Dict[str, Any], admin_user_id: str) -> Dict[str, Any]:
         db = get_database()
         current = cls.get_system_settings()
-        old_val = str(current)
         current.update(new_settings)
         current["version"] = current.get("version", 1) + 1
         current["updated_by"] = admin_user_id
         current["updated_at"] = datetime.now().isoformat()
+        current.pop("_id", None)
         cls._system_cache = current
-        db.system_settings.update_one({}, {"$set": current}, upsert=True)
+        db.system_settings.update_one({}, {"$set": dict(current)}, upsert=True)
 
         # Audit log for security compliance (spec rule 6)
         db.audit_logs.insert_one({
