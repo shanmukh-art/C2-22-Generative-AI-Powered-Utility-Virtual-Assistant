@@ -32,7 +32,8 @@ interface AuthContextType {
   loading: boolean;
   isEmailVerified: boolean;
   loginWithEmail: (email: string, pass: string) => Promise<void>;
-  registerWithEmail: (name: string, email: string, pass: string) => Promise<void>;
+  loginWithRole: (role: Role, username?: string, password?: string) => Promise<User>;
+  registerWithEmail: (name: string, email: string, pass: string, city?: string) => Promise<User>;
   loginWithGoogle: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   sendVerificationEmail: () => Promise<void>;
@@ -48,7 +49,8 @@ const AuthContext = createContext<AuthContextType>({
   loading: false,
   isEmailVerified: true,
   loginWithEmail: async () => {},
-  registerWithEmail: async () => {},
+  loginWithRole: async () => PRESET_USERS[0] as unknown as User,
+  registerWithEmail: async () => PRESET_USERS[0] as unknown as User,
   loginWithGoogle: async () => {},
   resetPassword: async () => {},
   sendVerificationEmail: async () => {},
@@ -135,13 +137,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await switchPersona(match.id);
   };
 
-  const registerWithEmail = async (name: string, email: string, _pass: string) => {
+  const loginWithRole = async (role: Role, username?: string, password?: string): Promise<User> => {
+    const fallbackPersona = PRESET_USERS.find(p => p.role === role) || PRESET_USERS[0];
+    try {
+      const res = await authApi.login({ role, username, password });
+      if (res?.user?.user_id) {
+        localStorage.setItem('utilityai_active_user_id', res.user.user_id);
+        setUser(res.user);
+        return res.user;
+      }
+    } catch (err: any) {
+      // Surface explicit 401/403 validation errors from backend; otherwise allow local demo fallback
+      if (err?.response && [400, 401, 403].includes(err.response.status)) {
+        throw new Error(err.response?.data?.detail || 'Invalid credentials');
+      }
+    }
+
+    await switchPersona(fallbackPersona.id);
+    return {
+      user_id: fallbackPersona.id,
+      firebase_uid: fallbackPersona.id,
+      name: username?.trim() || fallbackPersona.name,
+      email: fallbackPersona.email,
+      role: fallbackPersona.role,
+      city: fallbackPersona.city,
+      department: fallbackPersona.dept,
+      is_active: true,
+      status: 'Active',
+      email_verified: true,
+      preferred_language: 'English',
+      notifications: { sms: false, email: true, whatsapp: false }
+    };
+  };
+
+  const registerWithEmail = async (name: string, email: string, password: string, city?: string): Promise<User> => {
+    try {
+      const res = await authApi.register({ name, email, password, city });
+      if (res?.user?.user_id) {
+        localStorage.setItem('utilityai_active_user_id', res.user.user_id);
+        setUser(res.user);
+        return res.user;
+      }
+    } catch (err: any) {
+      if (err?.response && [400, 409].includes(err.response.status)) {
+        throw new Error(err.response?.data?.detail || 'Could not register account');
+      }
+    }
+
     const newUser: User = {
       user_id: `CUST${Math.floor(1000 + Math.random() * 9000)}`,
       firebase_uid: `cust_${Date.now()}`,
       name: name || 'Citizen',
       email: email || 'citizen@utilityai.org',
       role: 'Customer',
+      city: city || 'Vizag',
       is_active: true,
       status: 'Active',
       email_verified: true,
@@ -150,6 +199,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     localStorage.setItem('utilityai_active_user_id', newUser.user_id);
     setUser(newUser);
+    return newUser;
   };
 
   const loginWithGoogle = async () => {
@@ -190,6 +240,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         isEmailVerified: true,
         loginWithEmail,
+        loginWithRole,
         registerWithEmail,
         loginWithGoogle,
         resetPassword,

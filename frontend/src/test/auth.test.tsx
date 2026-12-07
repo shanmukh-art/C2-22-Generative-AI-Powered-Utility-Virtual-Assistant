@@ -138,4 +138,34 @@ describe('Direct Persona Access & RBAC (Zero-Authentication Mode)', () => {
       expect(screen.getByText('AI Utility Assistant')).toBeInTheDocument();
     });
   });
+
+  it('Clicking Login opens LoginModal popup with 4 roles, credentials, and register link', async () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByText('Login'));
+    await waitFor(() => {
+      expect(screen.getByText('Login to UtilityAI')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Citizen')).toBeInTheDocument();
+    expect(screen.getByText('Employee')).toBeInTheDocument();
+    expect(screen.getByText('Admin')).toBeInTheDocument();
+    expect(screen.getByText('Technician')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Enter username/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Enter password/i)).toBeInTheDocument();
+    expect(screen.getByText('New citizen? Create an account')).toBeInTheDocument();
+
+    // Toggle to Create Citizen Account
+    fireEvent.click(screen.getByText('New citizen? Create an account'));
+    expect(screen.getByText('Create Citizen Account')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Already have an account? Back to login'));
+
+    // Select Technician and click Continue
+    fireEvent.click(screen.getByRole('radio', { name: /Technician/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Login to UtilityAI')).not.toBeInTheDocument();
+    });
+  });
 });

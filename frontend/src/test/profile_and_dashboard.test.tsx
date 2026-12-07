@@ -41,6 +41,7 @@ describe('Customer Profile, Dashboard & Settings Isolation Tests', () => {
       loading: false,
       isEmailVerified: true,
       loginWithEmail: vi.fn(),
+      loginWithRole: vi.fn(),
       registerWithEmail: vi.fn(),
       loginWithGoogle: vi.fn(),
       resetPassword: vi.fn(),

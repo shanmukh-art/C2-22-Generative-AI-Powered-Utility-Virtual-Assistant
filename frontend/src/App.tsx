@@ -21,6 +21,7 @@ import { LoginPage } from './pages/LoginPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { UsersPage } from './pages/UsersPage';
 import { NewRequestModal, IngestDocModal } from './components/Modals';
+import { LoginModal } from './components/LoginModal';
 import { IntroOverlay } from './components/intro/IntroOverlay';
 import { DashboardChat } from './components/DashboardChat';
 import { useIntroPreference } from './hooks/useIntroPreference';
@@ -40,6 +41,7 @@ const AppContent: React.FC = () => {
   // Modal states
   const [isNewRequestOpen, setIsNewRequestOpen] = useState(false);
   const [isIngestDocOpen, setIsIngestDocOpen] = useState(false);
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
   // Toast Notification state
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -145,7 +147,7 @@ const AppContent: React.FC = () => {
           }}
           onLogin={() => {
             setLoginInitialPersona(undefined);
-            setCurrentPage('login');
+            setIsLoginModalOpen(true);
           }}
           onSelectPersona={async (personaId) => {
             await switchPersona(personaId);
@@ -166,6 +168,19 @@ const AppContent: React.FC = () => {
             setCurrentPage('chat');
           }}
           onReplayIntro={forceReplay}
+        />
+
+        {/* Role-Based Dark Glassmorphic Login Popup */}
+        <LoginModal
+          isOpen={isLoginModalOpen}
+          onClose={() => setIsLoginModalOpen(false)}
+          onSuccess={(loggedInUser) => {
+            setIsLoginModalOpen(false);
+            if (loggedInUser.role === 'Employee') setCurrentPage('employee-dash');
+            else if (loggedInUser.role === 'Technician') setCurrentPage('technician-dash');
+            else if (loggedInUser.role === 'Administrator') setCurrentPage('admin-dash');
+            else setCurrentPage('customer-dash');
+          }}
         />
 
         {/* Global Command Palette */}
@@ -203,6 +218,7 @@ const AppContent: React.FC = () => {
           onLoginSuccess={() => {
             setLoginInitialPersona(undefined);
             if (user?.role === 'Employee') setCurrentPage('employee-dash');
+            else if (user?.role === 'Technician') setCurrentPage('technician-dash');
             else if (user?.role === 'Administrator') setCurrentPage('admin-dash');
             else setCurrentPage('customer-dash');
           }}

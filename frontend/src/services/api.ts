@@ -38,6 +38,14 @@ export const authApi = {
     const res = await client.get('/auth/me');
     return res.data;
   },
+  login: async (payload: { role: string; username?: string; password?: string }): Promise<{ success: boolean; user: User }> => {
+    const res = await client.post('/auth/login', payload);
+    return res.data;
+  },
+  register: async (payload: { name: string; email: string; password: string; city?: string }): Promise<{ success: boolean; user: User }> => {
+    const res = await client.post('/auth/register', payload);
+    return res.data;
+  },
   updateProfile: async (data: Partial<User>): Promise<{ success: boolean; user: User; message: string }> => {
     const res = await client.put('/auth/profile', data);
     return res.data;
