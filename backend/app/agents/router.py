@@ -2617,7 +2617,11 @@ Answer:"""
             return None
 
         # Native Google Gemini API support for Google API keys (AQ.* / AIza*)
-        is_google_key = api_key.startswith("AQ.") or api_key.startswith("AIza") or "generativelanguage.googleapis.com" in (settings.OPENAI_BASE_URL or "")
+        is_google_key = (
+            api_key.startswith("AQ.")
+            or api_key.startswith("AIza")
+            or ("generativelanguage.googleapis.com" in (settings.OPENAI_BASE_URL or "") and not api_key.startswith("sk-"))
+        )
         if is_google_key:
             configured = (settings.OPENAI_MODEL or "gemini-3.5-flash-lite").replace("google/", "")
             google_candidates: List[str] = []
@@ -2657,16 +2661,28 @@ Answer:"""
                     print(f"Gemini [{model}] call exception: {e}")
             return None
 
-        # OpenRouter / OpenAI-compatible fallback for sk-or-* / sk-* keys
-        candidates = [
-            settings.OPENAI_MODEL,
-            "google/gemini-flash-1.5"
-        ]
+        # OpenRouter / OpenAI-compatible support for sk-or-* / sk-* keys
+        base_url = "https://openrouter.ai/api/v1" if api_key.startswith("sk-or-") else (settings.OPENAI_BASE_URL or "https://openrouter.ai/api/v1").rstrip("/")
+        if "generativelanguage.googleapis.com" in base_url:
+            base_url = "https://openrouter.ai/api/v1"
+
+        configured = (settings.OPENAI_MODEL or "openrouter/free").strip()
+        candidates: List[str] = []
+        if configured and configured not in ("google/gemini-2.5-flash", "google/gemini-2.0-flash-001", "gemini-3.5-flash-lite", "gemini-2.5-flash"):
+            candidates.append(configured)
+        for m in [
+            "openrouter/free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "google/gemma-4-31b-it:free",
+        ]:
+            if m not in candidates:
+                candidates.append(m)
 
         for model in candidates:
             try:
                 response = requests.post(
-                    f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions",
+                    f"{base_url}/chat/completions",
                     headers={
                         "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
@@ -2676,17 +2692,20 @@ Answer:"""
                     json={
                         "model": model,
                         "messages": [{"role": "user", "content": prompt}],
-                        "temperature": 0.2,
-                        "max_tokens": 450
+                        "temperature": 0.3,
+                        "max_tokens": 800
                     },
-                    timeout=10.0
+                    timeout=20.0
                 )
                 if response.status_code == 200:
                     data = response.json()
                     if data.get("choices") and data["choices"][0].get("message"):
-                        content = data["choices"][0]["message"]["content"].strip()
+                        msg = data["choices"][0]["message"]
+                        content = (msg.get("content") or "").strip()
                         if content:
                             return content
+                else:
+                    print(f"OpenRouter [{model}] status {response.status_code}: {response.text[:180]}")
             except Exception as e:
                 print(f"OpenRouter [{model}] call exception: {e}")
         return None

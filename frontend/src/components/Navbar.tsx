@@ -81,7 +81,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onNavigateLanding, onOpenCommand
         {/* AI Model Badge */}
         <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-50 text-[11px] font-semibold text-slate-600 border border-slate-200/80">
           <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-          <span>gemini-3.5-flash-lite</span>
+          <span>openrouter/free</span>
         </div>
 
         {/* Notifications Popover */}

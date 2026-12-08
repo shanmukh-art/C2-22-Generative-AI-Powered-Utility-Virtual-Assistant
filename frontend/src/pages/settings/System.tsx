@@ -26,9 +26,11 @@ export const SystemSettings: React.FC = () => {
   }
 
   const [chatModel, setChatModel] = useState(
-    systemSettings?.chatModel && !systemSettings.chatModel.includes('gemini-2.5-flash')
+    systemSettings?.chatModel &&
+      !systemSettings.chatModel.includes('gemini-2.5-flash') &&
+      !systemSettings.chatModel.includes('gemini-3.5-flash-lite')
       ? systemSettings.chatModel
-      : 'gemini-3.5-flash-lite'
+      : 'openrouter/free'
   );
   const [embeddingModel, setEmbeddingModel] = useState(systemSettings?.embeddingModel || 'text-embedding-3-small');
   const [topK, setTopK] = useState(systemSettings?.topK || 5);
@@ -46,7 +48,7 @@ export const SystemSettings: React.FC = () => {
   const [testingService, setTestingService] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ [key: string]: string }>({});
   const [integrations, setIntegrations] = useState<Array<{ name: string; status: string; details?: string }>>([
-    { name: 'Google Gemini / LLM API', status: 'Configured & Active', details: 'Model: gemini-3.5-flash-lite' },
+    { name: 'OpenRouter LLM API', status: 'Configured & Active', details: 'Model: openrouter/free' },
     { name: 'MongoDB Database', status: 'Connected (In-Memory Mock / Live Mongo)', details: 'Database: utility_virtual_assistant' },
     { name: 'ChromaDB Vector Database', status: 'Persistent & Ready', details: 'Persistent local vector index' },
     { name: 'Firebase Authentication', status: 'Demo Mode (Verified RBAC Header Tokens)', details: 'Project: c2-22-utility-assistant' }
@@ -138,9 +140,10 @@ export const SystemSettings: React.FC = () => {
                 onChange={(e) => { setChatModel(e.target.value); setIsDirty(true); }}
                 className="w-full p-2 bg-surface-page/50 border border-surface-border rounded-input text-content-main font-medium focus:ring-2 focus:ring-primary focus:outline-none"
               >
-                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Active • Fast & ChatGPT-Style)</option>
-                <option value="gemini-flash-latest">gemini-flash-latest (Gemini Flash Fallback)</option>
-                <option value="gemini-3-flash-preview">gemini-3-flash-preview (Reasoning Preview)</option>
+                <option value="openrouter/free">openrouter/free (Auto Free Router • Active)</option>
+                <option value="nvidia/nemotron-3.5-lightning:free">nvidia/nemotron-3.5-lightning:free (Fast & Responsive)</option>
+                <option value="nvidia/nemotron-3.5-super-vl:free">nvidia/nemotron-3.5-super-vl:free (Detailed Multi-Modal)</option>
+                <option value="google/gemma-4-31b-it:free">google/gemma-4-31b-it:free (Google Gemma 4 31B)</option>
               </select>
             </div>
 

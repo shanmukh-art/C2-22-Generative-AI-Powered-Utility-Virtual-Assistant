@@ -77,6 +77,38 @@ async def test_integration(
         api_key = (settings.OPENAI_API_KEY or "").strip()
         if not api_key:
             return {"service": service_name, "status": "UNCONFIGURED", "latency_ms": 0, "message": "No API key configured."}
+
+        if api_key.startswith("sk-or-") or (not api_key.startswith("AQ.") and not api_key.startswith("AIza")):
+            model = settings.OPENAI_MODEL or "openrouter/free"
+            if model in ("gemini-3.5-flash-lite", "google/gemini-2.5-flash"):
+                model = "openrouter/free"
+            try:
+                resp = requests.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": "https://c2-22.techbharat.org",
+                        "X-Title": "TechBharat Utility Assistant",
+                    },
+                    json={"model": model, "messages": [{"role": "user", "content": "Reply OK"}], "max_tokens": 20},
+                    timeout=15.0,
+                )
+                ms = int((time.time() - t0) * 1000)
+                if resp.status_code == 200:
+                    actual_model = resp.json().get("model") or model
+                    return {"service": service_name, "status": "HEALTHY", "latency_ms": ms, "model": actual_model, "message": f"OpenRouter ({actual_model}) responded 200 OK."}
+                return {
+                    "service": service_name,
+                    "status": f"ERROR_{resp.status_code}",
+                    "latency_ms": ms,
+                    "model": model,
+                    "key_length": len(api_key),
+                    "message": f"OpenRouter HTTP {resp.status_code}: {resp.text[:220]}"
+                }
+            except Exception as e:
+                return {"service": service_name, "status": "EXCEPTION", "latency_ms": int((time.time() - t0) * 1000), "message": str(e)}
+
         model = (settings.OPENAI_MODEL or "gemini-3.5-flash-lite").replace("google/", "")
         try:
             resp = requests.post(

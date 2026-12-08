@@ -80,7 +80,7 @@ const DEFAULT_USER_PREFS: UserPreferences = {
 
 const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   version: 1,
-  chatModel: 'gemini-3.5-flash-lite',
+  chatModel: 'openrouter/free',
   embeddingModel: 'text-embedding-3-small',
   topK: 5,
   similarityThreshold: 0.7,

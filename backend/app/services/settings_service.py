@@ -51,8 +51,8 @@ class SettingsService:
             cls._system_cache = default_sys
             return default_sys
         sys_settings.pop("_id", None)
-        # Keep active configured Gemini model synchronized
-        if not sys_settings.get("chat_model") or "gemini-2.5-flash" in str(sys_settings.get("chat_model")):
+        # Keep active configured LLM model synchronized
+        if not sys_settings.get("chat_model") or "gemini-2.5-flash" in str(sys_settings.get("chat_model")) or "gemini-3.5-flash-lite" in str(sys_settings.get("chat_model")):
             sys_settings["chat_model"] = settings.OPENAI_MODEL
             db.system_settings.update_one({}, {"$set": {"chat_model": settings.OPENAI_MODEL}})
         cls._system_cache = sys_settings
@@ -86,12 +86,15 @@ class SettingsService:
     @classmethod
     def get_integrations_health(cls) -> List[Dict[str, Any]]:
         # Never returns secrets (rule 3 & H)
+        api_key = (settings.OPENAI_API_KEY or "").strip()
+        is_openrouter = api_key.startswith("sk-or-")
+        provider_name = "OpenRouter LLM API" if is_openrouter else "Google Gemini / LLM API"
         return [
             {
-                "name": "Google Gemini / LLM API",
-                "status": "Configured & Active" if settings.OPENAI_API_KEY else "Demo Mode (Mock Synthesis)",
+                "name": provider_name,
+                "status": "Configured & Active" if api_key else "Demo Mode (Mock Synthesis)",
                 "demo_mode": settings.DEMO_MODE,
-                "configured": bool(settings.OPENAI_API_KEY),
+                "configured": bool(api_key),
                 "details": f"Model: {settings.OPENAI_MODEL}"
             },
             {

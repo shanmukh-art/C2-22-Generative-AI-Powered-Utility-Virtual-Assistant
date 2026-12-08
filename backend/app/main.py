@@ -54,7 +54,7 @@ app.include_router(settings_router, prefix="/api")
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "project": "C2-22", "architecture": "FastAPI + MongoDB + RAG + Google Gemini"}
+    return {"status": "ok", "project": "C2-22", "architecture": "FastAPI + MongoDB + RAG + OpenRouter"}
 
 @app.get("/api/stats")
 def global_stats():

@@ -22,7 +22,7 @@ class UserPreferencesSchema(BaseModel):
 
 class SystemSettingsSchema(BaseModel):
     version: int = Field(default=1)
-    chat_model: str = Field(default="gemini-3.5-flash-lite")
+    chat_model: str = Field(default="openrouter/free")
     embedding_model: str = Field(default="text-embedding-3-small")
     top_k: int = Field(default=5, ge=1, le=10)
     similarity_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
