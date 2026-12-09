@@ -55,11 +55,17 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       loadData();
     }
 
-    // Real-time synchronization on any chatbot submission or status change
+    // Real-time synchronization on any chatbot submission or technician GPS update
     const handleDataUpdate = () => {
       loadData(true);
     };
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === 'utilityai_gps_sync') {
+        loadData(true);
+      }
+    };
     window.addEventListener('utilityai:data-updated', handleDataUpdate);
+    window.addEventListener('storage', handleStorageSync);
 
     // Visibility / focus listener: auto-refresh when user clicks back to tab
     const handleFocus = () => {
@@ -70,15 +76,16 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleFocus);
 
-    // Fallback polling interval every 8 seconds
+    // Polling interval every 4 seconds for responsive live GPS updates
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadData(true);
       }
-    }, 8000);
+    }, 4000);
 
     return () => {
       window.removeEventListener('utilityai:data-updated', handleDataUpdate);
+      window.removeEventListener('storage', handleStorageSync);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleFocus);
       clearInterval(interval);
@@ -95,7 +102,14 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
 
   const displayRequests = requests.slice(0, 4);
   const displayComplaints = complaints.slice(0, 4);
-  const activeTrackingRequest = requests.find(r => (r.technician_status && r.technician_status !== 'Completed') || r.status === 'In Progress');
+  const activeTrackingCandidates = requests
+    .filter(r => (r.technician_status && r.technician_status !== 'Completed') || r.status === 'In Progress')
+    .sort((a, b) => {
+      const ta = String(a.gps_updated_at || a.updated_at || '');
+      const tb = String(b.gps_updated_at || b.updated_at || '');
+      return tb.localeCompare(ta);
+    });
+  const activeTrackingRequest = activeTrackingCandidates[0];
 
   const sanitizeDepartment = (dept?: string, utility?: string) => {
     if (dept && !dept.includes('Apply') && !dept.includes('Track') && !dept.includes('New Connection')) {
@@ -208,39 +222,57 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       </div>
 
       {/* Live Field Technician GPS Tracking Banner */}
-      {activeTrackingRequest && (
-        <div className="bg-gradient-to-r from-[#171642] via-[#201B50] to-[#2B1B6D] rounded-3xl p-6 text-white shadow-xl border border-purple-900/50 flex flex-col md:flex-row items-center justify-between gap-5 relative overflow-hidden">
-          <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-[radial-gradient(circle_at_top_right,rgba(109,40,245,0.25),transparent_70%)] pointer-events-none"></div>
-          <div className="flex items-center space-x-4 z-10">
-            <div className="w-12 h-12 rounded-2xl bg-[#6D28F5] text-white flex items-center justify-center shadow-lg shadow-purple-600/50 ring-2 ring-purple-400/30 flex-shrink-0">
-              <Truck className="w-6 h-6 animate-pulse" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="text-[11px] font-black uppercase tracking-wider text-purple-300">Live Field Dispatch Active</span>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-mono border border-emerald-500/30 flex items-center space-x-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                  <span>GPS EN ROUTE</span>
-                </span>
+      {activeTrackingRequest && (() => {
+        const tStatus = activeTrackingRequest.technician_status || 'En Route';
+        const isArrived = tStatus === 'Arrived at Site';
+        const techName = activeTrackingRequest.technician_name || 'Assigned Officer';
+        const locLabel = activeTrackingRequest.technician_location || activeTrackingRequest.service_location;
+        return (
+          <div className="bg-gradient-to-r from-[#171642] via-[#201B50] to-[#2B1B6D] rounded-3xl p-6 text-white shadow-xl border border-purple-900/50 flex flex-col md:flex-row items-center justify-between gap-5 relative overflow-hidden">
+            <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-[radial-gradient(circle_at_top_right,rgba(109,40,245,0.25),transparent_70%)] pointer-events-none"></div>
+            <div className="flex items-center space-x-4 z-10">
+              <div className="w-12 h-12 rounded-2xl bg-[#6D28F5] text-white flex items-center justify-center shadow-lg shadow-purple-600/50 ring-2 ring-purple-400/30 flex-shrink-0">
+                {isArrived ? <MapPin className="w-6 h-6 animate-bounce" /> : <Truck className="w-6 h-6 animate-pulse" />}
               </div>
-              <h3 className="text-base font-extrabold text-white mt-0.5">
-                Technician {activeTrackingRequest.technician_name || 'Assigned Officer'} is en route to your premises
-              </h3>
-              <p className="text-xs text-purple-200 mt-0.5 font-mono">
-                Ticket #{activeTrackingRequest.request_id} {activeTrackingRequest.technician_eta_mins ? `· ETA: ~${activeTrackingRequest.technician_eta_mins} mins` : ''}
-              </p>
+              <div>
+                <div className="flex items-center space-x-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-purple-300">Live Field Dispatch Active</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono border flex items-center space-x-1 ${
+                    isArrived
+                      ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                  }`}>
+                    <span className={`w-1.5 h-1.5 rounded-full animate-ping ${isArrived ? 'bg-amber-300' : 'bg-emerald-400'}`}></span>
+                    <span>GPS: {tStatus.toUpperCase()}</span>
+                  </span>
+                </div>
+                <h3 className="text-base font-extrabold text-white mt-0.5">
+                  {isArrived
+                    ? `Technician ${techName} has arrived at your premises`
+                    : `Technician ${techName} is ${tStatus.toLowerCase()} to your premises`}
+                </h3>
+                <p className="text-xs text-purple-200 mt-0.5 font-mono">
+                  Ticket #{activeTrackingRequest.request_id}
+                  {locLabel ? ` · Location: ${locLabel}` : ''}
+                  {isArrived
+                    ? ' · On Site Now (0 mins)'
+                    : (typeof activeTrackingRequest.technician_eta_mins === 'number'
+                        ? ` · ETA: ~${activeTrackingRequest.technician_eta_mins} mins`
+                        : '')}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <button
-            onClick={() => setSelectedTrackingId(activeTrackingRequest.request_id)}
-            className="w-full md:w-auto px-5 py-3 bg-[#6D28F5] hover:bg-[#5B21D6] text-white text-xs font-black rounded-xl shadow-lg shadow-purple-600/40 transition flex items-center justify-center space-x-2 flex-shrink-0 active:scale-95 z-10"
-          >
-            <Navigation className="w-4 h-4 fill-current" />
-            <span>View Live GPS Telemetry Map</span>
-          </button>
-        </div>
-      )}
+            <button
+              onClick={() => setSelectedTrackingId(activeTrackingRequest.request_id)}
+              className="w-full md:w-auto px-5 py-3 bg-[#6D28F5] hover:bg-[#5B21D6] text-white text-xs font-black rounded-xl shadow-lg shadow-purple-600/40 transition flex items-center justify-center space-x-2 flex-shrink-0 active:scale-95 z-10"
+            >
+              <Navigation className="w-4 h-4 fill-current" />
+              <span>View Live GPS Telemetry Map</span>
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Main Grid: Recent Service Requests & Recent Complaints */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

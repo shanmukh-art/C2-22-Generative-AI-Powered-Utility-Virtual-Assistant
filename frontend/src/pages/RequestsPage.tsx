@@ -59,9 +59,18 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({ onOpenNewRequest }) 
     const handleDataUpdate = () => {
       fetchRequests();
     };
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === 'utilityai_gps_sync') fetchRequests();
+    };
     window.addEventListener('utilityai:data-updated', handleDataUpdate);
+    window.addEventListener('storage', handleStorageSync);
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'visible') fetchRequests();
+    }, 6000);
     return () => {
       window.removeEventListener('utilityai:data-updated', handleDataUpdate);
+      window.removeEventListener('storage', handleStorageSync);
+      clearInterval(poll);
     };
   }, [page, utilityFilter, statusFilter, user]);
 
@@ -331,6 +340,20 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({ onOpenNewRequest }) 
                 </div>
               )}
 
+              {(selectedRequest.technician_status || selectedRequest.technician_location) && (
+                <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-purple-700 font-bold uppercase text-[10px]">Live Technician GPS</span>
+                    <span className="px-2 py-0.5 rounded-full bg-white text-[#6D28F5] font-mono text-[10px] font-bold border border-purple-200">
+                      {selectedRequest.technician_status || 'En Route'}
+                    </span>
+                  </div>
+                  <p className="text-purple-950 font-semibold">
+                    {selectedRequest.technician_location || 'Field Crew Active'}
+                  </p>
+                </div>
+              )}
+
               {selectedRequest.description && (
                 <div>
                   <label className="text-slate-400 font-semibold uppercase text-[10px]">Description</label>
@@ -348,8 +371,18 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({ onOpenNewRequest }) 
 
             <div className="pt-4 border-t flex space-x-3">
               <button
+                onClick={() => {
+                  const id = selectedRequest.request_id;
+                  setSelectedRequest(null);
+                  setTrackingRequestId(id);
+                }}
+                className="flex-1 py-2 bg-[#6D28F5] hover:bg-[#5B21D6] text-white font-bold rounded-xl text-xs"
+              >
+                Live GPS Map
+              </button>
+              <button
                 onClick={() => setSelectedRequest(null)}
-                className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs"
+                className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs"
               >
                 Close
               </button>

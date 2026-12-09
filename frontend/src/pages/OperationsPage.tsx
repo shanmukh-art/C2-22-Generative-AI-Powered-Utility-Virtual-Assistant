@@ -240,12 +240,17 @@ export const OperationsPage: React.FC = () => {
         technician_name: fleetTechName,
         technician_phone: fleetTechPhone,
         technician_status: fleetTechStatus,
+        technician_location: `${fleetTechStatus} (${Number(fleetLat).toFixed(4)}° N, ${Number(fleetLng).toFixed(4)}° E)`,
         technician_lat: fleetLat,
         technician_lng: fleetLng,
         technician_eta_mins: Number(fleetEta),
         technician_distance_km: Number(fleetDistance),
         notes: fleetNotes
       });
+      window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail: { request_id: editingFleetItem.request_id } }));
+      try {
+        localStorage.setItem('utilityai_gps_sync', JSON.stringify({ request_id: editingFleetItem.request_id, ts: Date.now() }));
+      } catch {}
       showToast(`Technician GPS telemetry updated for ${editingFleetItem.request_id}.`);
       setEditingFleetItem(null);
       await fetchIntakeData();

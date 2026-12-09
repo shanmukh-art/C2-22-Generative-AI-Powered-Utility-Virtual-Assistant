@@ -856,6 +856,10 @@ class AgentQueryRouter:
                     {"$set": {
                         "status": "Completed",
                         "technician_status": "Completed",
+                        "technician_eta_mins": 0,
+                        "technician_distance_km": 0.0,
+                        "technician_location": req.get("service_location") or "Customer Premises (Completed)",
+                        "gps_updated_at": now_str,
                         "updated_at": now_str
                     }}
                 )
@@ -902,11 +906,17 @@ class AgentQueryRouter:
                 update_payload = {
                     "status": "In Progress",
                     "technician_status": tech_stat,
+                    "gps_updated_at": now_str,
                     "updated_at": now_str
                 }
                 if is_arrived:
                     update_payload["technician_eta_mins"] = 0
                     update_payload["technician_distance_km"] = 0.0
+                    update_payload["technician_location"] = req.get("service_location") or "Customer Premises (On Site)"
+                    if req.get("latitude") is not None:
+                        update_payload["technician_lat"] = req.get("latitude")
+                    if req.get("longitude") is not None:
+                        update_payload["technician_lng"] = req.get("longitude")
                 db.service_requests.update_one(
                     {"request_id": req_id},
                     {"$set": update_payload}

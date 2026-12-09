@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from typing import Dict, Any, List, Optional
 from datetime import datetime
+import math
 from app.security.firebase_auth import get_current_user, require_verified_user, require_role
 from app.security.rbac import UserRole, RBACManager
 from app.schemas.requests import ServiceRequestCreate, TechnicianDispatchUpdate, ServiceRequestUpdate
@@ -8,6 +9,15 @@ from app.schemas.responses import ServiceRequestResponse
 from app.database.mongo import get_database
 
 router = APIRouter(prefix="/requests", tags=["Service Requests"])
+
+def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Computes great-circle distance in kilometers between two GPS coordinates."""
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 2)
 
 @router.get("", response_model=Dict[str, Any])
 async def list_service_requests(
@@ -135,10 +145,12 @@ async def create_service_request(payload: ServiceRequestCreate, current_user: Di
         "technician_name": "Rajesh Kumar (Lead Technician)",
         "technician_phone": "+91 98480 22319",
         "technician_status": "En Route",
+        "technician_location": "Tech Zone Feeder Hub (En Route)",
         "technician_lat": (payload.latitude + 0.012) if payload.latitude else 17.4602,
         "technician_lng": (payload.longitude + 0.008) if payload.longitude else 78.3925,
         "technician_eta_mins": 14,
-        "technician_distance_km": 1.8
+        "technician_distance_km": 1.8,
+        "gps_updated_at": now
     }
 
     db.service_requests.insert_one(doc)
@@ -180,30 +192,45 @@ async def get_service_request_tracking(request_id: str, current_user: Dict[str, 
 
     cust_lat = req.get("latitude") or 17.4482
     cust_lng = req.get("longitude") or 78.3845
-    tech_lat = req.get("technician_lat") or (cust_lat + 0.012)
-    tech_lng = req.get("technician_lng") or (cust_lng + 0.008)
+    tech_status = req.get("technician_status", "En Route")
+    if tech_status in ["Arrived at Site", "Completed"] and req.get("technician_lat") is None:
+        tech_lat = cust_lat
+        tech_lng = cust_lng
+    else:
+        tech_lat = req.get("technician_lat") or (cust_lat + 0.012)
+        tech_lng = req.get("technician_lng") or (cust_lng + 0.008)
+
+    default_loc = (req.get("service_location") or "Customer Premises (On Site)") if tech_status in ["Arrived at Site", "Completed"] else "Regional Utility Depot / En Route"
+    tech_location = req.get("technician_location") or default_loc
+    eta_mins = 0 if tech_status in ["Arrived at Site", "Completed"] else req.get("technician_eta_mins", 14)
+    dist_km = 0.0 if tech_status in ["Arrived at Site", "Completed"] else req.get("technician_distance_km", 1.8)
+    is_arrived_or_done = tech_status in ["Arrived at Site", "Inspection Completed", "Completed"] or req.get("status") == "Completed"
+    is_completed = tech_status == "Completed" or req.get("status") == "Completed"
 
     return {
         "request_id": req.get("request_id"),
         "customer_id": req.get("customer_id"),
         "utility": req.get("utility"),
+        "status": req.get("status", "Submitted"),
         "service_location": req.get("service_location"),
         "customer_coordinates": {"lat": cust_lat, "lng": cust_lng},
         "technician": {
             "name": req.get("technician_name", "Rajesh Kumar (Senior Technician)"),
             "phone": req.get("technician_phone", "+91 98480 22319"),
             "vehicle": "AP 28 TE 4421 (Utility Van #3)",
-            "status": req.get("technician_status", "En Route"),
+            "status": tech_status,
+            "location": tech_location,
             "coordinates": {"lat": tech_lat, "lng": tech_lng},
-            "eta_mins": req.get("technician_eta_mins", 14),
-            "distance_km": req.get("technician_distance_km", 1.8),
-            "last_ping": datetime.now().strftime("%H:%M:%S")
+            "eta_mins": eta_mins,
+            "distance_km": dist_km,
+            "notes": req.get("technician_notes"),
+            "last_ping": req.get("gps_updated_at") or req.get("updated_at") or datetime.now().strftime("%H:%M:%S")
         },
         "steps": [
-            {"step": "Dispatch Approved", "time": "10:15 AM", "done": True},
-            {"step": "Technician En Route", "time": "10:30 AM", "done": True, "active": req.get("technician_status") == "En Route"},
-            {"step": "Site Inspection", "time": f"~{req.get('technician_eta_mins', 14)} mins", "done": req.get("technician_status") in ["Arrived at Site", "Inspection Completed"], "active": req.get("technician_status") == "Arrived at Site"},
-            {"step": "Resolution & Sign-off", "time": "Pending", "done": req.get("status") == "Completed"}
+            {"step": "Ticket Verified", "time": "Verified", "done": True},
+            {"step": "Crew Dispatched", "time": "Dispatched", "done": True},
+            {"step": "En Route", "time": "Arrived" if is_arrived_or_done else f"~{eta_mins} mins", "done": is_arrived_or_done, "active": not is_arrived_or_done},
+            {"step": "Site Inspection", "time": "Completed" if is_completed else ("On Site Now" if tech_status == "Arrived at Site" else "Pending"), "done": is_completed, "active": tech_status == "Arrived at Site"}
         ]
     }
 
@@ -214,7 +241,7 @@ async def update_technician_dispatch(
     current_user: Dict[str, Any] = Depends(require_role([UserRole.TECHNICIAN, UserRole.EMPLOYEE, UserRole.ADMINISTRATOR]))
 ):
     """
-    Operations endpoint for field technicians and dispatch operators to update live GPS, ETA, and progress.
+    Operations endpoint for field technicians and dispatch operators to update live GPS, location, ETA, and progress.
     """
     db = get_database()
     req = db.service_requests.find_one({"request_id": request_id.upper()})
@@ -222,24 +249,46 @@ async def update_technician_dispatch(
         raise HTTPException(status_code=404, detail=f"Service request '{request_id}' not found.")
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    update_fields: Dict[str, Any] = {"updated_at": now}
+    update_fields: Dict[str, Any] = {"updated_at": now, "gps_updated_at": now}
+
+    cust_lat = req.get("latitude") or 17.4482
+    cust_lng = req.get("longitude") or 78.3845
 
     if payload.technician_name:
         update_fields["technician_name"] = payload.technician_name
     if payload.technician_phone:
         update_fields["technician_phone"] = payload.technician_phone
+    if payload.technician_location is not None:
+        update_fields["technician_location"] = payload.technician_location.strip()
+    if payload.technician_lat is not None:
+        update_fields["technician_lat"] = payload.technician_lat
+    if payload.technician_lng is not None:
+        update_fields["technician_lng"] = payload.technician_lng
+
+    if payload.technician_lat is not None and payload.technician_lng is not None:
+        computed_dist = _haversine_km(payload.technician_lat, payload.technician_lng, cust_lat, cust_lng)
+        if payload.technician_distance_km is None:
+            update_fields["technician_distance_km"] = computed_dist
+        if payload.technician_eta_mins is None:
+            update_fields["technician_eta_mins"] = 0 if computed_dist <= 0.1 else max(2, min(45, round(computed_dist / 0.35)))
+
     if payload.technician_status:
         update_fields["technician_status"] = payload.technician_status
         if payload.technician_status == "Arrived at Site":
             update_fields["technician_eta_mins"] = 0
             update_fields["technician_distance_km"] = 0.0
+            update_fields["technician_lat"] = payload.technician_lat if payload.technician_lat is not None else cust_lat
+            update_fields["technician_lng"] = payload.technician_lng if payload.technician_lng is not None else cust_lng
+            if not payload.technician_location:
+                update_fields["technician_location"] = req.get("service_location") or "Customer Premises (On Site)"
             update_fields["status"] = "In Progress"
         elif payload.technician_status == "Completed":
+            update_fields["technician_eta_mins"] = 0
+            update_fields["technician_distance_km"] = 0.0
             update_fields["status"] = "Completed"
-    if payload.technician_lat is not None:
-        update_fields["technician_lat"] = payload.technician_lat
-    if payload.technician_lng is not None:
-        update_fields["technician_lng"] = payload.technician_lng
+        elif payload.technician_status == "En Route" and not payload.technician_location and not req.get("technician_location"):
+            update_fields["technician_location"] = f"En Route toward {req.get('service_location') or 'Customer Premises'}"
+
     if payload.technician_eta_mins is not None:
         update_fields["technician_eta_mins"] = payload.technician_eta_mins
     if payload.technician_distance_km is not None:
@@ -259,14 +308,16 @@ async def update_technician_dispatch(
         "action": "UPDATE_TECHNICIAN_DISPATCH",
         "timestamp": now,
         "resource": request_id.upper(),
-        "details": f"Updated dispatch status to {payload.technician_status or 'updated coordinates'}",
+        "details": f"Updated dispatch status to {payload.technician_status or req.get('technician_status', 'En Route')} | Location: {update_fields.get('technician_location', req.get('technician_location', 'Updated GPS'))}",
         "status": "SUCCESS"
     })
 
+    updated_req = db.service_requests.find_one({"request_id": request_id.upper()}, {"_id": 0})
     return {
         "success": True,
         "request_id": request_id.upper(),
-        "message": "Technician telemetry updated successfully in Atlas."
+        "message": "Technician GPS location and telemetry updated successfully.",
+        "request": updated_req
     }
 
 @router.patch("/{request_id}", response_model=Dict[str, Any])

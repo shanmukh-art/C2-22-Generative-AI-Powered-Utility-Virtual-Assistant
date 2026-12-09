@@ -20,6 +20,16 @@ export const TechnicianDashboard: React.FC<TechnicianDashboardProps> = ({ onNavi
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<'assigned' | 'all'>('assigned');
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [editingLocationId, setEditingLocationId] = useState<string | null>(null);
+  const [locationInput, setLocationInput] = useState('');
+  const [coordsInput, setCoordsInput] = useState<{ lat: number; lng: number } | null>(null);
+
+  const notifySync = (detail: any) => {
+    window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail }));
+    try {
+      localStorage.setItem('utilityai_gps_sync', JSON.stringify({ ...detail, ts: Date.now() }));
+    } catch {}
+  };
 
   const techName = user?.name || 'Rajesh Kumar';
 
@@ -101,21 +111,97 @@ export const TechnicianDashboard: React.FC<TechnicianDashboardProps> = ({ onNavi
         payload.status = 'Assigned';
         payload.technician_eta_mins = 12;
         payload.technician_distance_km = 1.4;
+        payload.technician_location = req.technician_location || `En Route toward ${req.service_location || 'Customer Premises'}`;
       } else if (nextTechStatus === 'Arrived at Site') {
         payload.status = 'In Progress';
         payload.technician_eta_mins = 0;
         payload.technician_distance_km = 0.0;
+        payload.technician_location = req.service_location || 'Customer Premises (On Site)';
+        if (req.latitude) payload.technician_lat = req.latitude;
+        if (req.longitude) payload.technician_lng = req.longitude;
       } else if (nextTechStatus === 'Completed') {
         payload.status = 'Completed';
+        payload.technician_eta_mins = 0;
+        payload.technician_distance_km = 0.0;
+        payload.technician_location = req.service_location || 'Customer Premises (Completed)';
         payload.notes = `Site work & safety verification completed by ${techName}`;
       }
       await requestsApi.updateDispatch(req.request_id, payload);
       setStatusNote(`Updated ${req.request_id} → ${nextTechStatus}`);
       setTimeout(() => setStatusNote(null), 3500);
       await loadData(true);
-      window.dispatchEvent(new CustomEvent('utilityai:data-updated', { detail: { request_id: req.request_id, nextTechStatus } }));
+      notifySync({ request_id: req.request_id, nextTechStatus, technician_location: payload.technician_location });
     } catch (err: any) {
       alert(`Failed to update dispatch for ${req.request_id}: ${err?.response?.data?.detail || err.message}`);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const openLocationEditor = (req: ServiceRequest) => {
+    if (editingLocationId === req.request_id) {
+      setEditingLocationId(null);
+      return;
+    }
+    setEditingLocationId(req.request_id);
+    setLocationInput(req.technician_location || `Near ${req.service_location || 'Ward 12'}`);
+    setCoordsInput({
+      lat: req.technician_lat || ((req.latitude || 17.4482) + 0.006),
+      lng: req.technician_lng || ((req.longitude || 78.3845) + 0.004)
+    });
+  };
+
+  const handleAutoDetectGps = (req: ServiceRequest) => {
+    const applyCoords = (lat: number, lng: number, prefix: string) => {
+      const rLat = Number(lat.toFixed(4));
+      const rLng = Number(lng.toFixed(4));
+      setCoordsInput({ lat: rLat, lng: rLng });
+      setLocationInput(`${prefix} (${rLat}° N, ${rLng}° E)`);
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => applyCoords(pos.coords.latitude, pos.coords.longitude, 'Live Field GPS'),
+        () => {
+          const baseLat = req.latitude || 17.4482;
+          const baseLng = req.longitude || 78.3845;
+          applyCoords(baseLat + 0.0035, baseLng + 0.0025, `En Route near ${req.service_location || 'Sector Hub'}`);
+        },
+        { timeout: 3000 }
+      );
+    } else {
+      const baseLat = req.latitude || 17.4482;
+      const baseLng = req.longitude || 78.3845;
+      applyCoords(baseLat + 0.0035, baseLng + 0.0025, `En Route near ${req.service_location || 'Sector Hub'}`);
+    }
+  };
+
+  const handleSaveLocationUpdate = async (req: ServiceRequest) => {
+    if (!locationInput.trim()) return;
+    setUpdatingId(req.request_id);
+    try {
+      const nextStatus =
+        req.technician_status === 'Completed'
+          ? 'En Route'
+          : (req.technician_status || 'En Route');
+      const payload: any = {
+        technician_name: req.technician_name || `${techName} (Lead Technician)`,
+        technician_phone: user?.phone || '+91 98480 22319',
+        technician_status: nextStatus,
+        technician_location: locationInput.trim()
+      };
+      if (coordsInput) {
+        payload.technician_lat = coordsInput.lat;
+        payload.technician_lng = coordsInput.lng;
+      }
+      await requestsApi.updateDispatch(req.request_id, payload);
+      setStatusNote(`Live GPS updated for ${req.request_id}`);
+      setTimeout(() => setStatusNote(null), 3500);
+      setEditingLocationId(null);
+      await loadData(true);
+      notifySync({ request_id: req.request_id, technician_location: payload.technician_location });
+    } catch (err: any) {
+      alert(`Failed to update location for ${req.request_id}: ${err?.response?.data?.detail || err.message}`);
     } finally {
       setUpdatingId(null);
     }
@@ -256,54 +342,101 @@ export const TechnicianDashboard: React.FC<TechnicianDashboardProps> = ({ onNavi
           <div className="divide-y divide-slate-100">
             {visibleJobs.length > 0 ? (
               visibleJobs.map((req) => (
-                <div key={req.request_id} className="py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 px-2 rounded-xl transition">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-[#171642]">{req.request_id}</span>
-                      <span className="text-xs font-semibold text-slate-700">{req.request_type}</span>
-                      {getBadge(req.status)}
-                      {req.technician_status && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-50 text-[#6D28F5] font-bold border border-purple-200">
-                          GPS: {req.technician_status}
+                <div key={req.request_id} className="py-4 space-y-3 hover:bg-slate-50/70 px-2 rounded-xl transition">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-[#171642]">{req.request_id}</span>
+                        <span className="text-xs font-semibold text-slate-700">{req.request_type}</span>
+                        {getBadge(req.status)}
+                        {req.technician_status && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-50 text-[#6D28F5] font-bold border border-purple-200">
+                            GPS: {req.technician_status}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                        <span className="flex items-center gap-1 font-medium text-slate-600">
+                          <MapPin className="w-3 h-3 text-rose-500" />
+                          <span>Dest: {req.service_location || 'Ward 12'}</span>
                         </span>
+                        <span>· {req.utility} Department</span>
+                        {req.technician_name && <span>· Crew: {req.technician_name}</span>}
+                      </div>
+                      {(req.technician_location || typeof req.technician_eta_mins === 'number') && (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6D28F5] font-medium">
+                          <Radio className="w-3 h-3 animate-pulse" />
+                          <span>Live Crew Location: {req.technician_location || 'Dispatch Active'}</span>
+                          {typeof req.technician_distance_km === 'number' && (
+                            <span className="text-slate-500">({req.technician_distance_km} km away · ETA {req.technician_eta_mins ?? 0}m)</span>
+                          )}
+                        </div>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-                      <span className="flex items-center gap-1 font-medium text-slate-600">
-                        <MapPin className="w-3 h-3 text-rose-500" />
-                        <span>{req.service_location || 'Ward 12'}</span>
-                      </span>
-                      <span>· {req.utility} Department</span>
-                      {req.technician_name && <span>· Crew: {req.technician_name}</span>}
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        disabled={updatingId === req.request_id}
+                        onClick={() => openLocationEditor(req)}
+                        className="px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-[#6D28F5] text-[11px] font-bold border border-purple-200 transition flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <Radio className="w-3 h-3" />
+                        <span>Update Location</span>
+                      </button>
+                      <button
+                        disabled={updatingId === req.request_id}
+                        onClick={() => handleDispatchAction(req, 'En Route')}
+                        className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold border border-blue-200 transition flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <Navigation className="w-3 h-3" />
+                        <span>En Route</span>
+                      </button>
+                      <button
+                        disabled={updatingId === req.request_id}
+                        onClick={() => handleDispatchAction(req, 'Arrived at Site')}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold border border-amber-200 transition flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <MapPin className="w-3 h-3" />
+                        <span>Arrived</span>
+                      </button>
+                      <button
+                        disabled={updatingId === req.request_id}
+                        onClick={() => handleDispatchAction(req, 'Completed')}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <ClipboardCheck className="w-3 h-3" />
+                        <span>Complete</span>
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      disabled={updatingId === req.request_id}
-                      onClick={() => handleDispatchAction(req, 'En Route')}
-                      className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold border border-blue-200 transition flex items-center gap-1 disabled:opacity-50"
-                    >
-                      <Navigation className="w-3 h-3" />
-                      <span>En Route</span>
-                    </button>
-                    <button
-                      disabled={updatingId === req.request_id}
-                      onClick={() => handleDispatchAction(req, 'Arrived at Site')}
-                      className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold border border-amber-200 transition flex items-center gap-1 disabled:opacity-50"
-                    >
-                      <MapPin className="w-3 h-3" />
-                      <span>Arrived</span>
-                    </button>
-                    <button
-                      disabled={updatingId === req.request_id}
-                      onClick={() => handleDispatchAction(req, 'Completed')}
-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition flex items-center gap-1 disabled:opacity-50"
-                    >
-                      <ClipboardCheck className="w-3 h-3" />
-                      <span>Complete</span>
-                    </button>
-                  </div>
+                  {editingLocationId === req.request_id && (
+                    <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <input
+                        type="text"
+                        value={locationInput}
+                        onChange={(e) => setLocationInput(e.target.value)}
+                        placeholder="Enter current street, feeder landmark, or checkpoint..."
+                        className="flex-1 px-3 py-1.5 text-xs bg-white border border-purple-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6D28F5]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAutoDetectGps(req)}
+                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-[#6D28F5] text-[11px] font-bold border border-purple-200 transition flex items-center justify-center gap-1"
+                      >
+                        <Navigation className="w-3 h-3" />
+                        <span>Auto GPS</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingId === req.request_id}
+                        onClick={() => handleSaveLocationUpdate(req)}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#6D28F5] hover:bg-[#5B21D6] text-white text-[11px] font-bold transition disabled:opacity-50"
+                      >
+                        Save &amp; Sync Citizen GPS
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))
             ) : (

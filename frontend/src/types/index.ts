@@ -68,10 +68,13 @@ export interface ServiceRequest {
   technician_name?: string;
   technician_phone?: string;
   technician_status?: string;
+  technician_location?: string;
   technician_lat?: number;
   technician_lng?: number;
   technician_eta_mins?: number;
   technician_distance_km?: number;
+  technician_notes?: string;
+  gps_updated_at?: string;
   linked_complaints?: Complaint[];
 }
 

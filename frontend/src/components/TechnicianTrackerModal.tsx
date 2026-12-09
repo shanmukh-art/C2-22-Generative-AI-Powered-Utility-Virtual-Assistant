@@ -20,8 +20,8 @@ export const TechnicianTrackerModal: React.FC<TechnicianTrackerModalProps> = ({
   const [loading, setLoading] = useState(true);
   const [pulse, setPulse] = useState(0);
 
-  const fetchTrackingData = async () => {
-    setLoading(true);
+  const fetchTrackingData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const data = await requestsApi.getTracking(requestId);
       setTracking(data);
@@ -37,27 +37,41 @@ export const TechnicianTrackerModal: React.FC<TechnicianTrackerModalProps> = ({
           phone: '+91 98480 22319',
           vehicle: 'AP 28 TE 4421 (Utility Van #3)',
           status: 'En Route',
+          location: 'Regional Utility Depot / En Route',
           coordinates: { lat: 17.4602, lng: 78.3925 },
           eta_mins: 14,
           distance_km: 1.8,
           last_ping: 'Just now'
         },
         steps: [
-          { step: 'Dispatch Approved', time: '10:15 AM', done: true },
-          { step: 'Technician En Route', time: '10:30 AM', done: true, active: true },
-          { step: 'Site Inspection', time: '~14 mins', done: false, active: false },
-          { step: 'Resolution & Sign-off', time: 'Pending', done: false }
+          { step: 'Ticket Verified', time: 'Verified', done: true },
+          { step: 'Crew Dispatched', time: 'Dispatched', done: true },
+          { step: 'En Route', time: '~14 mins', done: false, active: true },
+          { step: 'Site Inspection', time: 'Pending', done: false, active: false }
         ]
       });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (isOpen && requestId) {
-      fetchTrackingData();
-    }
+    if (!isOpen || !requestId) return;
+    fetchTrackingData(false);
+
+    const handleSync = () => fetchTrackingData(true);
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'utilityai_gps_sync') fetchTrackingData(true);
+    };
+    window.addEventListener('utilityai:data-updated', handleSync);
+    window.addEventListener('storage', handleStorage);
+    const poll = setInterval(() => fetchTrackingData(true), 4000);
+
+    return () => {
+      window.removeEventListener('utilityai:data-updated', handleSync);
+      window.removeEventListener('storage', handleStorage);
+      clearInterval(poll);
+    };
   }, [isOpen, requestId]);
 
   // Gentle pulsing animation for live GPS van simulation
@@ -75,9 +89,25 @@ export const TechnicianTrackerModal: React.FC<TechnicianTrackerModalProps> = ({
     phone: '+91 98480 22319',
     vehicle: 'AP 28 TE 4421 (Utility Rapid Van #3)',
     status: 'En Route',
+    location: tracking?.service_location || 'Ward 12, Tech Zone',
+    coordinates: { lat: 17.4602, lng: 78.3925 },
     eta_mins: 14,
-    distance_km: 1.8
+    distance_km: 1.8,
+    last_ping: 'Just now'
   };
+
+  const isArrived = tech.status === 'Arrived at Site' || tech.status === 'Inspection Completed';
+  const isCompleted = tech.status === 'Completed' || tracking?.status === 'Completed';
+  const isOnSiteOrDone = isArrived || isCompleted;
+  const distKm = isOnSiteOrDone ? 0 : (typeof tech.distance_km === 'number' ? tech.distance_km : 1.8);
+  const etaMins = isOnSiteOrDone ? 0 : (typeof tech.eta_mins === 'number' ? tech.eta_mins : 14);
+  const vanLeftPct = isOnSiteOrDone
+    ? 68
+    : distKm <= 0.6
+    ? 56
+    : distKm <= 1.2
+    ? 40
+    : 24;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 md:p-6 animate-in fade-in duration-150">
@@ -101,7 +131,7 @@ export const TechnicianTrackerModal: React.FC<TechnicianTrackerModalProps> = ({
           </div>
           <div className="flex items-center space-x-2">
             <button
-              onClick={fetchTrackingData}
+              onClick={() => fetchTrackingData(false)}
               disabled={loading}
               className="p-2 text-purple-200 hover:text-white hover:bg-white/10 rounded-xl transition"
               title="Refresh GPS telemetry"
@@ -170,8 +200,11 @@ export const TechnicianTrackerModal: React.FC<TechnicianTrackerModalProps> = ({
               <circle cx="390" cy="115" r="22" fill="none" stroke="#10B981" strokeWidth="1" opacity="0.3" />
             </svg>
 
-            {/* Van Marker (Technician) */}
-            <div className="absolute left-[24%] top-[42%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group cursor-pointer">
+            {/* Van Marker (Technician - moves dynamically based on GPS distance / arrival) */}
+            <div
+              className="absolute top-[42%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group cursor-pointer transition-all duration-700"
+              style={{ left: `${vanLeftPct}%` }}
+            >
               <div className="relative">
                 <span className="absolute -inset-2 bg-purple-500/30 rounded-full animate-ping"></span>
                 <div className="w-10 h-10 rounded-2xl bg-[#6D28F5] text-white flex items-center justify-center shadow-lg shadow-purple-600/60 ring-2 ring-white/80">
@@ -180,27 +213,35 @@ export const TechnicianTrackerModal: React.FC<TechnicianTrackerModalProps> = ({
               </div>
               <div className="mt-2 px-2.5 py-1 bg-white/90 backdrop-blur-md rounded-lg shadow-md border border-purple-200 text-center">
                 <span className="block text-[10px] font-black text-purple-900 leading-tight">Field Van</span>
-                <span className="block text-[9px] font-mono text-purple-600 font-semibold">{tech.distance_km} km away</span>
+                <span className="block text-[9px] font-mono text-purple-600 font-semibold">
+                  {isOnSiteOrDone ? 'On Site · 0 km' : `${distKm} km away`}
+                </span>
               </div>
             </div>
 
             {/* Customer Home Pin */}
-            <div className="absolute right-[22%] top-[46%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+            <div className="absolute right-[18%] top-[46%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
               <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-600/50 ring-2 ring-white">
                 <MapPin className="w-5 h-5 fill-current" />
               </div>
               <div className="mt-2 px-2.5 py-1 bg-white/90 backdrop-blur-md rounded-lg shadow-md border border-emerald-200 text-center">
                 <span className="block text-[10px] font-black text-emerald-950 leading-tight">Your Premises</span>
-                <span className="block text-[9px] font-mono text-emerald-700 font-semibold">Destination</span>
+                <span className="block text-[9px] font-mono text-emerald-700 font-semibold">{tracking?.service_location || 'Destination'}</span>
               </div>
             </div>
 
             {/* Overlay Status Badge */}
-            <div className="absolute top-3 left-3 bg-[#171642]/90 backdrop-blur-md border border-purple-500/30 px-3.5 py-2 rounded-xl flex items-center space-x-2 text-white shadow-lg">
-              <Navigation className="w-4 h-4 text-[#A78BFA] fill-[#A78BFA] animate-spin" style={{ animationDuration: '6s' }} />
-              <div>
+            <div className="absolute top-3 left-3 bg-[#171642]/90 backdrop-blur-md border border-purple-500/30 px-3.5 py-2 rounded-xl flex items-center space-x-2 text-white shadow-lg max-w-[75%]">
+              <Navigation className={`w-4 h-4 text-[#A78BFA] fill-[#A78BFA] ${isOnSiteOrDone ? '' : 'animate-spin'}`} style={{ animationDuration: '6s' }} />
+              <div className="min-w-0">
                 <span className="block text-[10px] font-semibold text-purple-200 leading-none">Live Telemetry</span>
-                <span className="text-xs font-black text-white">{tech.status} · Speed ~32 km/h</span>
+                <span className="text-xs font-black text-white truncate block">
+                  {isCompleted
+                    ? 'Completed · Verified Sign-off'
+                    : isArrived
+                    ? 'Arrived at Site · On Premises'
+                    : `${tech.status} · Speed ~32 km/h`}
+                </span>
               </div>
             </div>
 
@@ -208,9 +249,29 @@ export const TechnicianTrackerModal: React.FC<TechnicianTrackerModalProps> = ({
             <div className="absolute bottom-3 right-3 bg-emerald-950/90 backdrop-blur-md border border-emerald-500/40 px-4 py-2.5 rounded-xl flex items-center space-x-3 text-white shadow-lg">
               <Clock className="w-5 h-5 text-emerald-400" />
               <div>
-                <span className="block text-[10px] font-bold text-emerald-300 uppercase tracking-wider">Estimated Arrival</span>
-                <span className="text-sm font-black text-white font-mono">{tech.eta_mins} Minutes</span>
+                <span className="block text-[10px] font-bold text-emerald-300 uppercase tracking-wider">
+                  {isCompleted ? 'Job Status' : isArrived ? 'Crew Arrival' : 'Estimated Arrival'}
+                </span>
+                <span className="text-sm font-black text-white font-mono">
+                  {isCompleted ? 'Completed' : isArrived ? 'On Site Now' : `${etaMins} Minutes`}
+                </span>
               </div>
+            </div>
+          </div>
+
+          {/* Live Technician GPS Location & Coordinate Strip */}
+          <div className="bg-purple-50/70 border border-purple-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center space-x-2 text-purple-950 font-bold">
+              <MapPin className="w-4 h-4 text-[#6D28F5] shrink-0" />
+              <span>Live Technician Location: {tech.location || tracking?.service_location || 'En Route'}</span>
+            </div>
+            <div className="text-[11px] font-mono text-purple-700 flex items-center space-x-3">
+              {tech.coordinates && (
+                <span>
+                  GPS: {Number(tech.coordinates.lat).toFixed(4)}° N, {Number(tech.coordinates.lng).toFixed(4)}° E
+                </span>
+              )}
+              <span>· Ping: {tech.last_ping || 'Just now'}</span>
             </div>
           </div>
 
@@ -270,20 +331,38 @@ export const TechnicianTrackerModal: React.FC<TechnicianTrackerModalProps> = ({
                 <p className="text-[11px] text-slate-500">Van left regional depot</p>
               </div>
 
-              <div className="p-3 rounded-xl bg-purple-50 border-2 border-[#6D28F5] shadow-xs">
-                <div className="flex items-center space-x-1.5 text-[#6D28F5] text-xs font-bold mb-1">
-                  <Truck className="w-3.5 h-3.5 animate-bounce" />
-                  <span>3. En Route</span>
+              <div className={`p-3 rounded-xl border ${
+                isOnSiteOrDone
+                  ? 'bg-emerald-50 border-emerald-200'
+                  : 'bg-purple-50 border-2 border-[#6D28F5] shadow-xs'
+              }`}>
+                <div className={`flex items-center space-x-1.5 text-xs font-bold mb-1 ${
+                  isOnSiteOrDone ? 'text-emerald-700' : 'text-[#6D28F5]'
+                }`}>
+                  {isOnSiteOrDone ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Truck className="w-3.5 h-3.5 animate-bounce" />}
+                  <span>3. {isOnSiteOrDone ? 'Arrived' : 'En Route'}</span>
                 </div>
-                <p className="text-[11px] font-semibold text-purple-700 font-mono">~{tech.eta_mins} mins away</p>
+                <p className={`text-[11px] font-semibold font-mono ${isOnSiteOrDone ? 'text-slate-500' : 'text-purple-700'}`}>
+                  {isOnSiteOrDone ? 'Reached customer site' : `~${etaMins} mins away`}
+                </p>
               </div>
 
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 opacity-60">
-                <div className="flex items-center space-x-1.5 text-slate-600 text-xs font-bold mb-1">
-                  <MapPin className="w-3.5 h-3.5" />
+              <div className={`p-3 rounded-xl border ${
+                isCompleted
+                  ? 'bg-emerald-50 border-emerald-200'
+                  : isArrived
+                  ? 'bg-purple-50 border-2 border-[#6D28F5] shadow-xs'
+                  : 'bg-slate-50 border-slate-200 opacity-60'
+              }`}>
+                <div className={`flex items-center space-x-1.5 text-xs font-bold mb-1 ${
+                  isCompleted ? 'text-emerald-700' : isArrived ? 'text-[#6D28F5]' : 'text-slate-600'
+                }`}>
+                  {isCompleted ? <CheckCircle2 className="w-3.5 h-3.5" /> : <MapPin className="w-3.5 h-3.5" />}
                   <span>4. Site Inspection</span>
                 </div>
-                <p className="text-[11px] text-slate-400">Resolution & Sign-off</p>
+                <p className={`text-[11px] ${isCompleted ? 'text-emerald-700 font-semibold' : isArrived ? 'text-purple-700 font-semibold font-mono' : 'text-slate-400'}`}>
+                  {isCompleted ? 'Completed & signed off' : isArrived ? 'On Site Now' : 'Resolution & Sign-off'}
+                </p>
               </div>
             </div>
           </div>

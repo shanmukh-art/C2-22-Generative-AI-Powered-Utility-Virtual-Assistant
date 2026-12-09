@@ -36,6 +36,7 @@ class TechnicianDispatchUpdate(BaseModel):
     technician_name: Optional[str] = None
     technician_phone: Optional[str] = None
     technician_status: Optional[str] = None  # Assigned, Dispatched, En Route, Arrived at Site, Completed
+    technician_location: Optional[str] = None
     technician_lat: Optional[float] = None
     technician_lng: Optional[float] = None
     technician_eta_mins: Optional[int] = None
